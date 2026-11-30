@@ -80,7 +80,9 @@ class FakeImmich:
                     return
                 if url.path == "/api/search/person":
                     name = parse_qs(url.query).get("name", [""])[0]
-                    self._send(200, json.dumps(outer.persons.get(name)).encode())
+                    person = outer.persons.get(name)
+                    # v3.3.5 shape: a list of matches (possibly empty)
+                    self._send(200, json.dumps([person] if person else []).encode())
                     return
                 if url.path == "/api/faces":
                     asset_id = parse_qs(url.query).get("id", [""])[0]

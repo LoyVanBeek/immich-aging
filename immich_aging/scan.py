@@ -17,19 +17,30 @@ from .immich import ImmichClient
 
 
 def resolve_person(client: ImmichClient, name: str) -> dict:
-    person = client.search_person(name)
-    if person and person.get("id"):
-        return person
-    people = client.list_people()
-    named = [p for p in people if (p.get("name") or "").strip()]
-    matches = [p for p in named if name.lower() in p["name"].lower()]
+    result = client.search_person(name)
+    matches: list[dict] = []
+    if isinstance(result, dict) and result.get("id"):
+        return result
+    if isinstance(result, list):
+        matches = [p for p in result if p.get("id")]
+    if not matches:
+        people = client.list_people()
+        named = [p for p in people if (p.get("name") or "").strip()]
+        matches = [p for p in named if name.lower() in p["name"].lower()]
+    exact = [p for p in matches if (p.get("name") or "").lower() == name.lower()]
+    if len(exact) == 1:
+        return exact[0]
     if len(matches) == 1:
         return matches[0]
     if not matches:
-        known = ", ".join(sorted((p["name"] for p in named))[:20]) or "(none)"
+        known = ", ".join(sorted(_known_names(client))[:20]) or "(none)"
         raise SystemExit(f"Person {name!r} not found on the server. Known people: {known}")
-    names = ", ".join(sorted(p["name"] for p in matches))
+    names = ", ".join(sorted((p.get("name") or "?") for p in matches))
     raise SystemExit(f"Person {name!r} is ambiguous: {names}. Be more specific.")
+
+
+def _known_names(client: ImmichClient) -> list[str]:
+    return [p["name"] for p in client.list_people() if (p.get("name") or "").strip()]
 
 
 def _asset_fields(asset: dict, dims: tuple[int, int] | None) -> dict:
