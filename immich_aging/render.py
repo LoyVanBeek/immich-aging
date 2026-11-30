@@ -31,6 +31,7 @@ EYE_HEIGHT_FRAC = 0.42   # eye-line height in the frame
 IRIS_RIGHT = (468, 469, 470, 471, 472)
 IRIS_LEFT = (473, 474, 475, 476, 477)
 _ORIGINALS = Path("originals")
+_permission_warned: set[str] = set()
 
 
 # -- selection ---------------------------------------------------------------
@@ -198,7 +199,11 @@ def _load_source(face: dict, client: ImmichClient):
         try:
             original_path.write_bytes(client.get_original(face["asset_id"]))
         except Exception as exc:  # network/permission hiccup → preview fallback
-            print(f"original download failed for {face['asset_id'][:8]}: {exc}")
+            message = str(exc)
+            signature = "asset.download" if "asset.download" in message else message[:120]
+            if signature not in _permission_warned:
+                _permission_warned.add(signature)
+                print(f"original download failed for {face['asset_id'][:8]}: {message[:200]}")
     if original_path.exists():
         data = original_path.read_bytes()
         image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
