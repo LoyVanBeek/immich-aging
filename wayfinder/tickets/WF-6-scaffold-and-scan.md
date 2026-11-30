@@ -3,7 +3,7 @@ id: WF-6
 title: Scaffold + Scan — project skeleton and the expensive run
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: agent
 blocked-by: [WF-5]
 parent: ../map.md
 ---

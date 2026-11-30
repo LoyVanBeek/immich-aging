@@ -1,7 +1,9 @@
 # secrets & local artifacts
 .env
+config.toml
 *.db
 output/
+previews/
 
 # python
 __pycache__/

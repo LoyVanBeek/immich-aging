@@ -1,0 +1,152 @@
+"""Scan: pull a Person's assets, all faces, and preview pixels into the Database.
+
+Incremental by design and never destructive (docs/db-schema.md):
+- new assets are added, changed assets (Immich `updatedAt` moved) are refreshed;
+- assets that vanish from the person's set are soft-state marked (`missing_at`);
+- all faces of every scanned asset are stored, with their person assignments;
+- pose is NOT computed here (WF-7 does that) — scan is pure data acquisition.
+"""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from . import db
+from .config import Config
+from .immich import ImmichClient
+
+
+def resolve_person(client: ImmichClient, name: str) -> dict:
+    person = client.search_person(name)
+    if person and person.get("id"):
+        return person
+    people = client.list_people()
+    named = [p for p in people if (p.get("name") or "").strip()]
+    matches = [p for p in named if name.lower() in p["name"].lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        known = ", ".join(sorted((p["name"] for p in named))[:20]) or "(none)"
+        raise SystemExit(f"Person {name!r} not found on the server. Known people: {known}")
+    names = ", ".join(sorted(p["name"] for p in matches))
+    raise SystemExit(f"Person {name!r} is ambiguous: {names}. Be more specific.")
+
+
+def _asset_fields(asset: dict, dims: tuple[int, int] | None) -> dict:
+    exif = asset.get("exifInfo") or {}
+    return {
+        "asset_id": asset["id"],
+        "file_created_at": asset.get("fileCreatedAt"),
+        "local_date_time": asset.get("localDateTime"),
+        "time_zone": exif.get("timeZone"),
+        "image_width": dims[0] if dims else exif.get("exifImageWidth"),
+        "image_height": dims[1] if dims else exif.get("exifImageHeight"),
+        "type_": asset.get("type"),
+        "visibility": asset.get("visibility"),
+        "immich_updated_at": asset.get("updatedAt"),
+    }
+
+
+def run_scan(cfg: Config, person_name: str) -> dict:
+    client = ImmichClient(cfg.base_url, cfg.api_key)
+    conn = db.connect(cfg.db_path)
+    previews = Path(cfg.previews_dir)
+    previews.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+
+    try:
+        person = resolve_person(client, person_name)
+        person_id = person["id"]
+        db.upsert_person(conn, person_id, person.get("name"))
+        run_id = db.start_scan_run(conn, person_id)
+
+        remote = client.search_assets_by_person(
+            person_id, include_archived=cfg.include_archived
+        )
+        remote_by_id = {a["id"]: a for a in remote}
+
+        previously_seen = {
+            row["id"]: row
+            for row in conn.execute(
+                """
+                SELECT a.* FROM assets a
+                WHERE a.id IN (SELECT DISTINCT asset_id FROM faces WHERE person_id = ?)
+                """,
+                (person_id,),
+            )
+        }
+
+        counts = {
+            "assets_seen": len(remote_by_id),
+            "assets_added": 0,
+            "assets_updated": 0,
+            "assets_marked_missing": 0,
+            "faces_added": 0,
+            "poses_computed": 0,
+        }
+
+        for asset in remote:  # server already ordered by fileCreatedAt asc
+            asset_id = asset["id"]
+            existing = previously_seen.get(asset_id)
+            preview_path = previews / f"{asset_id}.jpg"
+            needs_refresh = existing is None or (
+                existing["immich_updated_at"] != asset.get("updatedAt")
+            )
+
+            faces_payload: list[dict] | None = None
+            if needs_refresh:
+                faces_payload = client.get_faces(asset_id)
+
+            dims = None
+            for face in faces_payload or []:
+                if face.get("imageWidth") and face.get("imageHeight"):
+                    dims = (face["imageWidth"], face["imageHeight"])
+                    break
+
+            if existing is None:
+                counts["assets_added"] += 1
+            elif needs_refresh or existing["missing_at"] is not None:
+                counts["assets_updated"] += 1
+
+            db.upsert_asset(
+                conn,
+                preview_path=str(preview_path),
+                missing_at=None,  # present again (or first sight) → clear staleness
+                **_asset_fields(asset, dims),
+            )
+
+            for face in faces_payload or []:
+                embedded = face.get("person") or {}
+                if embedded.get("id"):
+                    db.upsert_person(conn, embedded["id"], embedded.get("name"))
+                if db.upsert_face(
+                    conn,
+                    face_id=face["id"],
+                    asset_id=asset_id,
+                    person_id=embedded.get("id"),
+                    x1=face.get("boundingBoxX1", 0),
+                    y1=face.get("boundingBoxY1", 0),
+                    x2=face.get("boundingBoxX2", 0),
+                    y2=face.get("boundingBoxY2", 0),
+                    source_type=face.get("sourceType"),
+                ):
+                    counts["faces_added"] += 1
+
+            if not preview_path.exists() or needs_refresh:
+                preview_path.write_bytes(client.get_preview(asset_id))
+
+            conn.commit()
+
+        for asset_id, row in previously_seen.items():
+            if asset_id not in remote_by_id and row["missing_at"] is None:
+                if db.mark_missing(conn, asset_id):
+                    counts["assets_marked_missing"] += 1
+        conn.commit()
+
+        counts["elapsed_s"] = round(time.monotonic() - started, 1)
+        db.finish_scan_run(conn, run_id, counts)
+        counts["person"] = f"{person.get('name') or person_name} ({person_id})"
+        return counts
+    finally:
+        conn.close()
+        client.close()

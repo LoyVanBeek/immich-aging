@@ -1,0 +1,22 @@
+# immich-aging configuration. Copy to config.toml and adjust.
+# Secrets (the API key) belong in .env, not here — .env is git-ignored.
+
+[immich]
+base_url = "http://localhost:2283"   # your Immich server; env IMMICH_BASE_URL wins
+# api_key = ""                       # prefer .env: IMMICH_API_KEY=...
+
+[scan]
+include_archived = true              # archived photos count as candidates
+
+[render]
+track = "constant"                   # constant | sweep
+max_spread_deg = 15.0                # Spread knob: max degrees from Pose target
+bucket_months = 1                    # Time bucket size (EXIF local time)
+frame_size = 512                     # aligned square crop edge in px
+fps = 6.0                            # MP4 playback speed
+sweep_start_yaw = -30.0              # sweep: yaw at the oldest end
+sweep_end_yaw = 30.0                 # sweep: yaw at the newest end
+# output_dir = "output"
+
+[pose]
+method = "mediapipe_facemesh"        # which pose rows render pins (WF-7+)
