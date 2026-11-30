@@ -71,6 +71,8 @@ def detect_face(crop_bgr, landmarker, target: tuple[float, float] | None = None)
     coords — the recorded bbox center), or the largest face when target is
     None. None when nothing landmarkable/degenerate. Shared by pose + render:
     picking by recorded-box center keeps neighboring faces out of frames."""
+    if crop_bgr is None or crop_bgr.size == 0:
+        return None
     rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
     result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
     if not result.face_landmarks or not result.facial_transformation_matrixes:
@@ -99,6 +101,8 @@ def _crop_face(image, face):
     height, width = image.shape[:2]
     box = (max(0, cx1 - mx), max(0, cy1 - my), min(width, cx2 + mx), min(height, cy2 + my))
     crop = image[box[1]:box[3], box[0]:box[2]]
+    if crop.size == 0:  # bbox outside the image (bad ML data) → nothing to landmark
+        return None, box
     if crop.shape[1] < 256:
         factor = min(4.0, 256 / max(1, crop.shape[1]))
         crop = cv2.resize(crop, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
@@ -220,10 +224,13 @@ def run_pose(
                         counts["skipped_unreadable"] += 1
                         continue
                     crop, box = _crop_face(image, face)
-                    target = _target_norm(face, image, box)
-                    found = detect_face(crop, own, target)
-                    angles = None if found is None else (found[1], found[2])
-                    status = "ok" if angles is not None else "no_face"
+                    if crop is None:  # degenerate bbox → recorded as spurious
+                        status, angles = "no_face", None
+                    else:
+                        target = _target_norm(face, image, box)
+                        found = detect_face(crop, own, target)
+                        angles = None if found is None else (found[1], found[2])
+                        status = "ok" if angles is not None else "no_face"
                 batch.append(
                     (
                         face["id"], method, version, status,
