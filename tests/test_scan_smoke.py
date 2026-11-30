@@ -111,6 +111,33 @@ def test_scan_incremental_and_softstate(tmp_path) -> None:
         ).fetchone()
         assert dad["gone_at"] is None and dad["person_id"] == "p-dad"
 
+        # run 6: faces payload carries NO dims → dims stay NULL (never an
+        # EXIF fallback — EXIF is the wrong bbox basis, the mislabel bug)
+        fake.add_asset(
+            "a6",
+            dims=None,
+            taken="2022-01-01T00:00:00.000Z",
+            local="2022-01-01T01:00:00.000+01:00",
+            updated="2026-01-05T00:00:00.000Z",
+        )
+        run_scan(cfg, "Mom")
+        row = conn.execute("SELECT image_width FROM assets WHERE id = 'a6'").fetchone()
+        assert row["image_width"] is None
+
+        # run 7: refresh-asset — faces refetched regardless of updatedAt;
+        # dims-basis correction and a person reassignment both propagate
+        for face in fake.faces["a6"]:
+            face["imageWidth"], face["imageHeight"] = 2000, 1000
+            face["person"] = {"id": "p-dad", "name": "Dad"}
+        s7 = run_scan(cfg, "Mom", refresh_assets=["a6"])
+        assert s7["assets_updated"] == 1
+        row = conn.execute("SELECT image_width FROM assets WHERE id = 'a6'").fetchone()
+        assert row["image_width"] == 2000
+        face = conn.execute(
+            "SELECT person_id, gone_at FROM faces WHERE asset_id = 'a6'"
+        ).fetchone()
+        assert face["person_id"] == "p-dad" and face["gone_at"] is None
+
         conn.close()
     finally:
         fake.stop()

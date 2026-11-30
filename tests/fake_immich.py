@@ -31,6 +31,7 @@ class FakeImmich:
         local: str = "2020-01-02T03:04:05.000+01:00",
         updated: str = "2026-01-01T00:00:00.000Z",
         person_ids: tuple[str, ...] = ("p-mom",),
+        dims: tuple[int, int] | None = (1000, 800),
     ) -> None:
         self.assets[asset_id] = {
             "id": asset_id,
@@ -50,8 +51,7 @@ class FakeImmich:
                 "boundingBoxY2": 120,
                 "person": {"id": pid, "name": "Mom" if pid == "p-mom" else "Dad"},
                 "sourceType": "machine-learning",
-                "imageWidth": 1000,
-                "imageHeight": 800,
+                **({"imageWidth": dims[0], "imageHeight": dims[1]} if dims else {}),
             }
             for pid in person_ids
         ]

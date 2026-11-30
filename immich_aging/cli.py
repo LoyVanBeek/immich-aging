@@ -54,6 +54,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     scan_p.add_argument("person")
     _add_scan_options(scan_p)
+    scan_p.add_argument("--refresh", action="store_true",
+                        help="refetch faces for every asset (label corrections don't bump updatedAt)")
+    scan_p.add_argument("--refresh-asset", action="append", default=None, metavar="ASSET_ID",
+                        help="refetch faces for one asset (repeatable; id from the manifest)")
 
     render_p = sub.add_parser(
         "render", help="render frames (+ optional MP4) from the Database — offline"
@@ -70,11 +74,12 @@ def main(argv: list[str] | None = None) -> None:
     run_p = sub.add_parser("run", help="scan, then pose, then render")
     run_p.add_argument("person")
     _add_scan_options(run_p)
+    run_p.add_argument("--refresh", action="store_true",
+                       help="refetch faces for every asset during the scan phase")
+    run_p.add_argument("--refresh-asset", action="append", default=None, metavar="ASSET_ID")
     _add_render_options(run_p)
 
-    pose_p = sub.add_parser(
-        "pose", help="compute FaceLandmarker yaw/pitch for a person's faces into the Database"
-    )
+    pose_p = sub.add_parser("pose", help="compute FaceLandmarker yaw/pitch for a person's faces into the Database")
     pose_p.add_argument("person")
     pose_p.add_argument("--config")
     pose_p.add_argument("--db")
@@ -114,7 +119,12 @@ def main(argv: list[str] | None = None) -> None:
                 "Immich server not configured — set IMMICH_BASE_URL and "
                 "IMMICH_API_KEY (in .env) or [immich] in config.toml."
             )
-        _print_scan_summary(scan.run_scan(cfg, args.person))
+        _print_scan_summary(
+            scan.run_scan(
+                cfg, args.person,
+                refresh_assets=args.refresh_asset, refresh_all=args.refresh,
+            )
+        )
         return
 
     if args.command == "render":
@@ -172,7 +182,12 @@ def main(argv: list[str] | None = None) -> None:
                 "Immich server not configured — set IMMICH_BASE_URL and "
                 "IMMICH_API_KEY (in .env) or [immich] in config.toml."
             )
-        _print_scan_summary(scan.run_scan(cfg, args.person))
+        _print_scan_summary(
+            scan.run_scan(
+                cfg, args.person,
+                refresh_assets=args.refresh_asset, refresh_all=args.refresh,
+            )
+        )
         pose_counts = pose.run_pose(cfg, args.person)
         print(
             f"Pose complete: {pose_counts['person']} — ok={pose_counts['ok']} "

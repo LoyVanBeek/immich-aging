@@ -72,6 +72,7 @@ def _load_faces(conn, person_id: str, method: str, version: str, birth_date: str
         WHERE p.method = ? AND p.method_version = ? AND p.status = 'ok'
           AND f.person_id = ? AND a.missing_at IS NULL
           AND a.preview_path IS NOT NULL AND f.gone_at IS NULL
+          AND a.image_width IS NOT NULL AND a.image_height IS NOT NULL
         ORDER BY COALESCE(a.local_date_time, a.file_created_at)
         """,
         (method, version, person_id),

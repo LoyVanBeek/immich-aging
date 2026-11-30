@@ -50,15 +50,26 @@ def _asset_fields(asset: dict, dims: tuple[int, int] | None) -> dict:
         "file_created_at": asset.get("fileCreatedAt"),
         "local_date_time": asset.get("localDateTime"),
         "time_zone": exif.get("timeZone"),
-        "image_width": dims[0] if dims else exif.get("exifImageWidth"),
-        "image_height": dims[1] if dims else exif.get("exifImageHeight"),
+        # dims MUST come from the faces payload — bbox coords are relative to
+        # that basis (Immich's ML runs downscaled, so it differs from EXIF).
+        # EXIF dims are never a substitute (WF-8 lesson, mislabeled frames).
+        "image_width": dims[0] if dims else None,
+        "image_height": dims[1] if dims else None,
         "type_": asset.get("type"),
         "visibility": asset.get("visibility"),
         "immich_updated_at": asset.get("updatedAt"),
     }
 
 
-def run_scan(cfg: Config, person_name: str) -> dict:
+def run_scan(
+    cfg: Config,
+    person_name: str,
+    refresh_assets: list[str] | None = None,
+    refresh_all: bool = False,
+) -> dict:
+    """refresh_assets/refresh_all force a faces refetch regardless of
+    updatedAt — person reassignments and dims-basis changes don't bump
+    the asset timestamp, so this is the tool behind label corrections."""
     client = ImmichClient(cfg.base_url, cfg.api_key)
     conn = db.connect(cfg.db_path)
     previews = Path(cfg.previews_dir)
@@ -89,6 +100,7 @@ def run_scan(cfg: Config, person_name: str) -> dict:
                 (person_id,),
             )
         }
+        refresh_set = set(refresh_assets or [])
 
         counts = {
             "assets_seen": len(remote_by_id),
@@ -105,7 +117,7 @@ def run_scan(cfg: Config, person_name: str) -> dict:
             preview_path = previews / f"{asset_id}.jpg"
             needs_refresh = existing is None or (
                 existing["immich_updated_at"] != asset.get("updatedAt")
-            )
+            ) or refresh_all or asset_id in refresh_set
 
             faces_payload: list[dict] | None = None
             if needs_refresh:
