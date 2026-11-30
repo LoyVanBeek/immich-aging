@@ -1,0 +1,11 @@
+# secrets & local artifacts
+.env
+*.db
+output/
+
+# python
+__pycache__/
+.venv/
+dist/
+.pytest_cache/
+.ruff_cache/

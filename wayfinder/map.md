@@ -1,0 +1,40 @@
+---
+id: map
+title: immich-aging — from Immich photos to an aging animation
+labels: [wayfinder:map]
+status: open
+---
+
+## Destination
+
+The `immich-aging` CLI exists in this repo and has produced a first real animation from the user's Immich server: chronologically ordered, pose-consistent, aligned face crops as numbered frames (+ optional MP4), backed by `immich-aging.db`, the durable image→pose database.
+
+## Notes
+
+- Domain: self-hosted Immich v3.x; tool is Python ≥3.11, uv-managed, runs on the user's Linux machine over HTTP with `x-api-key`. Canonical design: [docs/design.md](../docs/design.md).
+- **Execution is carried inside this map** (destination override): build work is `wayfinder:task` tickets, not a separate effort.
+- Skills per ticket type: `grilling` + `domain-modeling` for HITL; `research` (via subagent) for research; `prototype` for the pose-sanity ticket.
+- Server reachable from this machine; API key available. Thousands of photos for the target Person and one `GET /faces` call per asset — the Database is mandatory, not optional.
+- One Person per run; archived photos included, trashed/locked excluded; one Frame per Time bucket, empty buckets skipped.
+- Config: TOML + CLI overrides — Spread knob (degrees), bucket size, frame size, fps, track mode, sweep start/end yaw, output dir.
+- Accepted limitations: detector misses invisible; gap years skipped; Pose is "roughly" grade.
+- Tracker: local markdown. Claim = set `assignee` in the ticket's frontmatter before working it. Close = `status: closed` + a `## Resolution` section + one line added to Decisions so far.
+
+## Decisions so far
+
+- [Immich API facts — what the server gives vs what the tool computes](tickets/WF-1-immich-api-facts.md): `POST /search/metadata` (personIds, cursor pages), `GET /faces` (bbox only — no landmarks/pose/score), `fileCreatedAt` for ordering, originals vs previews, `x-api-key` + required scopes; Pose and crops are the tool's own job.
+
+## Not yet specified
+
+- Analytics/plots and multi-person queries over the Database (the owner's stated "later") — sharpens once the schema and first animation exist.
+- Cluster-algorithm choice (greedy vs DBSCAN-style) — hangs on the pose-sanity prototype's accuracy read.
+- Edge-case policy (missing-EXIF ordering fallbacks, detector misses, poor-coverage warnings) — sharpens during build.
+- Distribution beyond `uv run` (pipx etc.) — post-v1.
+
+## Out of scope
+
+- Web UI / sliders preview — declined; CLI + config instead.
+- Contact-sheet artifact — declined; verify by watching frames/MP4.
+- Morphing/crossfade animation — out; MP4 is a plain sequence, fancy cuts happen in the owner's own tool.
+- Writing anything back to Immich — the tool is strictly read-only against the server.
+- Multi-person mode in v1 — one Person per run.

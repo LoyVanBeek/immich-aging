@@ -1,0 +1,13 @@
+---
+id: WF-8
+title: Render (constant) — clusters, Coverage, buckets, aligned frames
+labels: [wayfinder:task]
+status: open
+assignee:
+blocked-by: [WF-7]
+parent: ../map.md
+---
+
+## Question
+
+What must exist for constant-track rendering to be done? Offline from the Database: cluster Faces on yaw/pitch within the Spread knob → auto-pick the cluster with best Coverage (`--list-clusters` shows all with counts and date ranges; `--cluster N` overrides) → Time buckets (default 1 month, EXIF local time, `fileCreatedAt` ordering, empty skipped) → Winner per bucket = qualifying Face closest to the cluster center → download originals for Winners only → align (eyes level, fixed scale, square crop, frame size default 512) → numbered `0001.jpg…` frames in a per-render output folder → optional MP4/GIF via ffmpeg when present (fps default 6).
