@@ -26,11 +26,12 @@ The `immich-aging` CLI exists in this repo and has produced a first real animati
 - [Is MediaPipe FaceMesh the right pose dependency in 2026?](tickets/WF-2-mediapipe-currency.md): keep MediaPipe, switch to Tasks **FaceLandmarker** (`mediapipe >= 1.2.3`) — first-class pose matrix, no PnP; legacy FaceMesh is gone from 1.x wheels; dlib stays plan-B (its landmark model is non-commercial). Findings: [research-notes/mediapipe-currency.md](../research-notes/mediapipe-currency.md).
 - [API key + server URL recorded and verified](tickets/WF-4-api-key-setup.md): key verified live on server v3.3.5 at `http://immich.example:2283`; scan-critical endpoints proven; two dialect fixes folded into the client (visibility-as-object, cursor under `assets`).
 - [Database schema — durable, incremental, all-faces](tickets/WF-5-database-schema.md): pose history per method+version, soft-state missing assets, previews as files, versioned migrations, pose for the target person only; render runs **not** recorded (owner's call) — spec in [docs/db-schema.md](../docs/db-schema.md).
+- [Does FaceLandmarker yaw/pitch pass the eyeball test on real photos?](tickets/WF-3-pose-sanity-prototype.md): **passes** — convention locked, min-bbox 200px + upscale folded into WF-7; ~50% of Immich bboxes on Alice's early data are spurious → flagged in the Database (schema v2, `poses.status`).
 
 ## Not yet specified
 
 - Analytics/plots and multi-person queries over the Database (the owner's stated "later") — sharpens once the schema and first animation exist.
-- Cluster-algorithm choice (greedy vs DBSCAN-style) — hangs on the pose-sanity prototype's accuracy read.
+- Cluster-algorithm choice is settled into WF-8's contract (greedy on yaw/pitch within the Spread knob; the pose-sanity prototype confirmed the accuracy it needs).
 - Edge-case policy (missing-EXIF ordering fallbacks, detector misses, poor-coverage warnings) — sharpens during build.
 - Distribution beyond `uv run` (pipx etc.) — post-v1.
 

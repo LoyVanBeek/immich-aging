@@ -48,6 +48,10 @@ _Avoid_: bin, bucket (reserved for Time bucket)
 The single tunable: max degrees of Yaw and Pitch between a Face's Pose and the Pose target for the Face to qualify.
 _Avoid_: tolerance, threshold, confidence
 
+**Spurious face**:
+A Face whose recorded bbox contains no landmarkable face — Immich's detector misfired. Excluded from pose computation and flagged in the Database (`poses.status = 'no_face'`).
+_Avoid_: false positive, bad face
+
 ### Timeline
 
 **Time bucket**:

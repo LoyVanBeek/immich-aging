@@ -69,6 +69,16 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             )""",
         ],
     ),
+    (
+        2,
+        [
+            # WF-3: spurious-face flagging — pose rows record what happened,
+            # including 'no_face' (Immich bbox contained no landmarkable face)
+            # and 'too_small' (bbox under the landmarking minimum). Angles stay
+            # NULL for those; render reads only status = 'ok' rows.
+            "ALTER TABLE poses ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'",
+        ],
+    ),
 ]
 
 

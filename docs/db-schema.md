@@ -1,6 +1,6 @@
 # `immich-aging.db` — schema v1
 
-Settled in WF-5 (2026-11-30). The build implements exactly this; changes go through the map. Conventions: ids are Immich UUIDs where applicable; timestamps are ISO-8601 UTC text; booleans stored as integers; the schema is never recreated — it evolves by versioned migration.
+Settled in WF-5 (2026-11-30); migrated to v2 in WF-3 (poses.status, 2026-11-30). The build implements exactly this; changes go through the map. Conventions: ids are Immich UUIDs where applicable; timestamps are ISO-8601 UTC text; booleans stored as integers; the schema is never recreated — it evolves by versioned migration.
 
 ## Tables
 
@@ -32,10 +32,11 @@ Settled in WF-5 (2026-11-30). The build implements exactly this; changes go thro
 **`poses`** — history kept; one immutable row per (face, method, method-version)
 - `face_id TEXT REFERENCES faces(id)`
 - `method TEXT`, `method_version TEXT`
-- `yaw REAL`, `pitch REAL` (degrees; roll deliberately absent)
+- `status TEXT NOT NULL DEFAULT 'ok'` — `ok` | `no_face` | `too_small` (added in migration v2, WF-3: spurious-face flagging)
+- `yaw REAL`, `pitch REAL` (degrees; roll deliberately absent; **NULL unless status = 'ok'**)
 - `computed_at TEXT`
 - `PRIMARY KEY (face_id, method, method_version)`
-- Scan policy: rows written for the **target person's faces only** (backfillable for any face later without a schema change).
+- Scan policy: rows written for the **target person's faces only** (backfillable for any face later without a schema change). Spurious Immich bboxes are recorded, not silently dropped — the Database shows which boxes held no face.
 
 **`scan_runs`** — bookkeeping for the scan artifact itself
 - `id INTEGER PRIMARY KEY AUTOINCREMENT`
@@ -45,7 +46,7 @@ Settled in WF-5 (2026-11-30). The build implements exactly this; changes go thro
 ## Invariants
 
 1. **Never DELETE** from `persons`, `assets`, `faces`, `poses` — only insert, update, and set `missing_at`.
-2. Render reads pose by the **method pinned in config** (latest `method_version` for that method); switching methods never destroys old rows.
+2. Render reads pose by the **method pinned in config** (latest `method_version` for that method, `status = 'ok'` rows only); switching methods never destroys old rows.
 3. Bucketing groups by `local_date_time` (fallback `file_created_at`); ordering uses `file_created_at`.
 4. Preview pixels live as JPEG files in the preview cache dir — never in the DB; `assets.preview_path` points at them.
 5. The DB records **scans only** — render runs are not recorded (decision, 2026-11-30); reproducibility of a render comes from its config flags.

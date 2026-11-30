@@ -23,9 +23,9 @@ def _cfg(url: str, tmp_path) -> Config:
     )
 
 
-def test_schema_migrates_to_v1(tmp_path) -> None:
+def test_schema_migrates_to_latest(tmp_path) -> None:
     conn = connect(str(tmp_path / "fresh.sqlite"))
-    assert schema_version(conn) == 1
+    assert schema_version(conn) == 2  # v1: initial schema; v2: poses.status (WF-3)
     conn.close()
 
 

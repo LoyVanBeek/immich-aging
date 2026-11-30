@@ -4,6 +4,7 @@ config.toml
 *.db
 output/
 previews/
+prototype/out/
 
 # python
 __pycache__/
