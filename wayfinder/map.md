@@ -27,6 +27,7 @@ The `immich-aging` CLI exists in this repo and has produced a first real animati
 - [API key + server URL recorded and verified](tickets/WF-4-api-key-setup.md): key verified live on server v3.3.5 at `http://immich.example:2283`; scan-critical endpoints proven; two dialect fixes folded into the client (visibility-as-object, cursor under `assets`).
 - [Database schema — durable, incremental, all-faces](tickets/WF-5-database-schema.md): pose history per method+version, soft-state missing assets, previews as files, versioned migrations, pose for the target person only; render runs **not** recorded (owner's call) — spec in [docs/db-schema.md](../docs/db-schema.md).
 - [Does FaceLandmarker yaw/pitch pass the eyeball test on real photos?](tickets/WF-3-pose-sanity-prototype.md): **passes** — convention locked, min-bbox 200px + upscale folded into WF-7; ~50% of Immich bboxes on Alice's early data are spurious → flagged in the Database (schema v2, `poses.status`).
+- [Scaffold + Scan — project skeleton and the expensive run](tickets/WF-6-scaffold-and-scan.md): done and proven on real data — Alice scanned (9,496 assets, 21,142 faces, ~4 GB previews, 2005→2026) and re-scanned clean (100.9s, all skips).
 
 ## Not yet specified
 
