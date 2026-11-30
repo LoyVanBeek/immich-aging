@@ -138,3 +138,9 @@ def test_render_clusters_buckets_and_frames(tmp_path) -> None:
     assert len(lines) == 4
     assert "a1" in lines[1] and "photos/a1" in lines[1]   # deep link column
     assert "a3" in lines[3]
+
+    sheet_path = next((tmp_path / "out" / "Alice").glob("*/manifest.html"))
+    sheet = sheet_path.read_text(encoding="utf-8")
+    assert "photos/a1" in sheet and "photos/a3" in sheet
+    assert sheet.count("data:image/jpeg;base64,") == 3    # embedded thumbnails
+    assert "aging frames" in sheet

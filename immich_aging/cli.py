@@ -145,6 +145,8 @@ def main(argv: list[str] | None = None) -> None:
         )
         if counts["manifest"]:
             print(f"  manifest: {counts['manifest']}")
+        if counts["manifest_html"]:
+            print(f"  contact sheet: {counts['manifest_html']}")
         print(f"  {counts['out_dir']}")
         return
 

@@ -9,7 +9,9 @@ with preview fallback), numbered frames, MP4 via ffmpeg when available.
 """
 from __future__ import annotations
 
+import base64
 import csv
+import html
 import math
 import shutil
 import subprocess
@@ -264,6 +266,46 @@ def _unaligned_frame(image, box, frame_size: int):
 
 # -- video -------------------------------------------------------------------
 
+def _write_manifest_html(
+    path: Path,
+    title: str,
+    rows: list[tuple[int, str, str, float, float]],
+    frames_dir: Path,
+    base_url: str,
+) -> None:
+    """Self-contained contact sheet: frame thumbnails embedded as data URIs,
+    each card links to the photo in Immich."""
+    cards = []
+    for frame_no, asset_id, day, yaw, pitch in rows:
+        frame_path = frames_dir / f"{frame_no:04d}.jpg"
+        b64 = base64.b64encode(frame_path.read_bytes()).decode("ascii")
+        url = f"{base_url}/photos/{asset_id}"
+        cards.append(
+            f'<a class="card" href="{html.escape(url, quote=True)}" target="_blank" rel="noopener">'
+            f'<img loading="lazy" src="data:image/jpeg;base64,{b64}" alt="frame {frame_no:04d}">'
+            f'<div class="meta"><b>#{frame_no:04d}</b> · {html.escape(day)}<br>'
+            f"yaw {yaw:+.1f}° · pitch {pitch:+.1f}°<br>"
+            "open in Immich →</div></a>"
+        )
+    span = f"{rows[0][2]} → {rows[-1][2]}" if rows else ""
+    document = (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        f"<title>{html.escape(title)}</title><style>"
+        "body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:24px}"
+        "h1{font-size:20px}h1 small{font-weight:400;color:#999}"
+        ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}"
+        ".card{background:#1c1c1c;border-radius:10px;overflow:hidden;display:block;color:inherit}"
+        ".card img{width:100%;display:block}"
+        ".meta{padding:8px 10px;font-size:12px;line-height:1.5}"
+        "a{color:#7ab8ff}"
+        "</style></head><body>"
+        f"<h1>{html.escape(title)} "
+        f"<small>{html.escape(span)} · {len(rows)} frames · click a card to open it in Immich</small></h1>"
+        f"<div class='grid'>{''.join(cards)}</div></body></html>"
+    )
+    path.write_text(document, encoding="utf-8")
+
+
 def _make_video(frames_dir: Path, mp4_path: Path, fps: float) -> bool:
     if not shutil.which("ffmpeg"):
         print("ffmpeg not found — frames written; install ffmpeg for the MP4")
@@ -370,6 +412,7 @@ def run_render(
                 pass
     video_path = None
     manifest_path = None
+    manifest_html = None
     if written:
         manifest_path = out_dir / "manifest.csv"
         with manifest_path.open("w", newline="", encoding="utf-8") as handle:
@@ -378,6 +421,14 @@ def run_render(
             for frame_no, asset_id, day, yaw, pitch in manifest_rows:
                 writer.writerow([frame_no, asset_id, day, yaw, pitch,
                                  f"{cfg.base_url}/photos/{asset_id}"])
+        manifest_html = out_dir / "manifest.html"
+        _write_manifest_html(
+            manifest_html,
+            f"{person_display} — aging frames",
+            manifest_rows,
+            frames_dir,
+            cfg.base_url,
+        )
         mp4 = out_dir / f"{person_display}.mp4"
         if _make_video(frames_dir, mp4, cfg.fps):
             video_path = str(mp4)
@@ -392,6 +443,7 @@ def run_render(
         "winners": used_assets,
         "video": video_path,
         "manifest": str(manifest_path) if manifest_path else None,
+        "manifest_html": str(manifest_html) if manifest_html else None,
         "out_dir": str(out_dir),
         "elapsed_s": round(time.monotonic() - started, 1),
     }
