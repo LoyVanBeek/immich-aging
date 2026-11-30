@@ -104,17 +104,24 @@ class FakeImmich:
                     length = int(self.headers.get("Content-Length", 0))
                     body = json.loads(self.rfile.read(length) or b"{}")
                     flt = body.get("filter", {})
-                    visibility = flt.get("visibility")
+                    vis_in = (flt.get("visibility") or {}).get("in") or []
                     person_ids = (flt.get("personIds") or {}).get("any") or []
                     matches = sorted(
                         (a for a in outer.assets.values()
-                         if a["visibility"] == visibility and "p-mom" in person_ids),
+                         if a["visibility"] in vis_in and "p-mom" in person_ids),
                         key=lambda a: a["fileCreatedAt"],
                     )
                     start = int(body["cursor"]) if body.get("cursor") else 0
                     page = matches[start:start + 1]
                     nxt = str(start + 1) if start + 1 < len(matches) else None
-                    self._send(200, json.dumps({"assets": page, "nextCursor": nxt}).encode())
+                    payload = {
+                        "albums": [],
+                        "assets": {
+                            "total": len(page), "count": len(page), "items": page,
+                            "facets": [], "nextPage": None, "nextCursor": nxt,
+                        },
+                    }
+                    self._send(200, json.dumps(payload).encode())
                     return
                 self._send(404)
 

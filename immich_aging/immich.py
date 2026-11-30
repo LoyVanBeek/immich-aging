@@ -56,37 +56,38 @@ class ImmichClient:
     ) -> list[dict]:
         """All assets of one person, ordered by fileCreatedAt ascending.
 
-        Trashed/locked are never requested; archived assets are fetched as a
-        separate visibility segment and merged (so include_archived needs no
-        guessing about exotic filter shapes).
+        One call per cursor page with a visibility object filter (verified on
+        Immich v3.3.5): `{"in": [...]}` selects timeline + archive and thereby
+        excludes hidden/locked; trashed assets are excluded by the server by
+        default. Note: `assets.total`/`count` are page-local echoes on v3.3.5 —
+        never trusted here; pagination runs until nextCursor is null.
         """
-        segments = ["timeline"] + (["archive"] if include_archived else [])
+        visibilities = ["timeline"] + (["archive"] if include_archived else [])
+        body: dict = {
+            "filter": {
+                "personIds": {"any": [person_id]},
+                "visibility": {"in": visibilities},
+            },
+            "orderBy": {"field": "fileCreatedAt", "direction": "asc"},
+            "withExif": True,
+            "size": _PAGE_SIZE,
+        }
         assets: list[dict] = []
         seen: set[str] = set()
-        for visibility in segments:
-            cursor: str | None = None
-            while True:
-                body: dict = {
-                    "filter": {
-                        "personIds": {"any": [person_id]},
-                        "visibility": visibility,
-                    },
-                    "orderBy": {"field": "fileCreatedAt", "direction": "asc"},
-                    "withExif": True,
-                    "size": _PAGE_SIZE,
-                }
-                if cursor:
-                    body["cursor"] = cursor
-                response = self._http.post("/search/metadata", json=body)
-                self._check(response)
-                payload = response.json()
-                for asset in _unwrap_assets(payload):
-                    if asset["id"] not in seen:
-                        seen.add(asset["id"])
-                        assets.append(asset)
-                cursor = payload.get("nextCursor")
-                if not cursor:
-                    break
+        cursor: str | None = None
+        while True:
+            if cursor:
+                body["cursor"] = cursor
+            response = self._http.post("/search/metadata", json=body)
+            self._check(response)
+            payload = response.json()
+            for asset in _unwrap_assets(payload):
+                if asset["id"] not in seen:
+                    seen.add(asset["id"])
+                    assets.append(asset)
+            cursor = _next_cursor(payload)
+            if not cursor:
+                break
         return assets
 
     # -- faces & pixels -------------------------------------------------------
@@ -115,7 +116,7 @@ class ImmichClient:
 
 
 def _unwrap_assets(payload: object) -> list[dict]:
-    """Defensive parse: handle both `{assets: [...]}` and legacy `{assets: {items: []}}`."""
+    """Defensive parse: handles `{assets: [...]}` and `{assets: {items: []}}`."""
     if isinstance(payload, dict):
         assets = payload.get("assets", payload)
     else:
@@ -123,3 +124,16 @@ def _unwrap_assets(payload: object) -> list[dict]:
     if isinstance(assets, dict):
         assets = assets.get("items", [])
     return assets if isinstance(assets, list) else []
+
+
+def _next_cursor(payload: object) -> str | None:
+    """Cursor lives inside the `assets` object on v3.3.5; top level elsewhere."""
+    if isinstance(payload, dict):
+        assets = payload.get("assets")
+        if isinstance(assets, dict):
+            cursor = assets.get("nextCursor")
+            if cursor:
+                return cursor
+            return assets.get("nextPage")
+        return payload.get("nextCursor")
+    return None
