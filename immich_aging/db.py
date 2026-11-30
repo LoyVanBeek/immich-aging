@@ -87,6 +87,16 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "ALTER TABLE persons ADD COLUMN birth_date TEXT",
         ],
     ),
+    (
+        4,
+        [
+            # Mislabel corrections (owner request): when a refreshed asset's
+            # face payload no longer contains a previously-seen face id, the
+            # association is soft-state marked (never deleted); renders and
+            # pose ignore gone faces.
+            "ALTER TABLE faces ADD COLUMN gone_at TEXT",
+        ],
+    ),
 ]
 
 
@@ -193,12 +203,13 @@ def upsert_face(
     x1: int, y1: int, x2: int, y2: int,
     source_type: str | None,
 ) -> bool:
-    """Insert/update a face; returns True when the face is newly added."""
+    """Insert/update a face; returns True when the face is newly added.
+    Reappearing faces (a reassignment restored them) clear gone_at."""
     exists = conn.execute("SELECT 1 FROM faces WHERE id = ?", (face_id,)).fetchone()
     conn.execute(
         """
-        INSERT INTO faces (id, asset_id, person_id, x1, y1, x2, y2, source_type)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO faces (id, asset_id, person_id, x1, y1, x2, y2, source_type, gone_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(id) DO UPDATE SET
             asset_id = excluded.asset_id,
             person_id = excluded.person_id,
@@ -206,11 +217,21 @@ def upsert_face(
             y1 = excluded.y1,
             x2 = excluded.x2,
             y2 = excluded.y2,
-            source_type = excluded.source_type
+            source_type = excluded.source_type,
+            gone_at = NULL
         """,
         (face_id, asset_id, person_id, x1, y1, x2, y2, source_type),
     )
     return exists is None
+
+
+def mark_face_gone(conn: sqlite3.Connection, face_id: str) -> bool:
+    """Soft-state a face that vanished from its asset's face payload."""
+    cur = conn.execute(
+        "UPDATE faces SET gone_at = ? WHERE id = ? AND gone_at IS NULL",
+        (utcnow(), face_id),
+    )
+    return cur.rowcount > 0
 
 
 def mark_missing(conn: sqlite3.Connection, asset_id: str) -> bool:

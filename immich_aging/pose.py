@@ -118,7 +118,7 @@ def run_pose(
                    a.image_width, a.image_height, a.preview_path
             FROM faces f JOIN assets a ON a.id = f.asset_id
             WHERE f.person_id = ? AND a.missing_at IS NULL
-              AND a.preview_path IS NOT NULL
+              AND a.preview_path IS NOT NULL AND f.gone_at IS NULL
             ORDER BY a.file_created_at
             """,
             (person_id,),

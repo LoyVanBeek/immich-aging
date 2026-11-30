@@ -131,3 +131,10 @@ def test_render_clusters_buckets_and_frames(tmp_path) -> None:
     for frame in frames:
         img = cv2.imread(str(frame))
         assert img.shape == (512, 512, 3)
+
+    manifest_path = next((tmp_path / "out" / "Alice").glob("*/manifest.csv"))
+    lines = manifest_path.read_text(encoding="utf-8").strip().splitlines()
+    assert lines[0] == "frame,asset_id,date,yaw,pitch,url"
+    assert len(lines) == 4
+    assert "a1" in lines[1] and "photos/a1" in lines[1]   # deep link column
+    assert "a3" in lines[3]

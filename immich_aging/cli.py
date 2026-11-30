@@ -143,6 +143,8 @@ def main(argv: list[str] | None = None) -> None:
             f"({counts['faces_in_cluster']} faces), {counts['frames']} frames, "
             f"video={counts['video'] or 'none'} | {counts['elapsed_s']}s"
         )
+        if counts["manifest"]:
+            print(f"  manifest: {counts['manifest']}")
         print(f"  {counts['out_dir']}")
         return
 

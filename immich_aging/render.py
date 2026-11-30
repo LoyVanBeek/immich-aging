@@ -9,6 +9,7 @@ with preview fallback), numbered frames, MP4 via ffmpeg when available.
 """
 from __future__ import annotations
 
+import csv
 import math
 import shutil
 import subprocess
@@ -69,7 +70,7 @@ def _load_faces(conn, person_id: str, method: str, version: str, birth_date: str
         JOIN assets a ON a.id = f.asset_id
         WHERE p.method = ? AND p.method_version = ? AND p.status = 'ok'
           AND f.person_id = ? AND a.missing_at IS NULL
-          AND a.preview_path IS NOT NULL
+          AND a.preview_path IS NOT NULL AND f.gone_at IS NULL
         ORDER BY COALESCE(a.local_date_time, a.file_created_at)
         """,
         (method, version, person_id),
@@ -333,8 +334,9 @@ def run_render(
     started = time.monotonic()
     written = 0
     used_assets: list[str] = []
+    manifest_rows: list[tuple] = []
     try:
-        for number, (bucket, candidates) in enumerate(winners, start=1):
+        for bucket_start, candidates in winners:
             frame, chosen_face = None, None
             for candidate in candidates:
                 built = _build_frame(candidate, client, own, cfg.frame_size)
@@ -349,9 +351,13 @@ def run_render(
                     chosen_face = face
             if frame is None or chosen_face is None:
                 continue
-            cv2.imwrite(str(frames_dir / f"{number:04d}.jpg"), frame,
+            written += 1  # sequential file numbering — no gaps, ffmpeg-safe
+            cv2.imwrite(str(frames_dir / f"{written:04d}.jpg"), frame,
                         [cv2.IMWRITE_JPEG_QUALITY, 92])
-            written += 1
+            manifest_rows.append((
+                written, chosen_face["asset_id"], chosen_face["date"][:10],
+                chosen_face["yaw"], chosen_face["pitch"],
+            ))
             used_assets.append(chosen_face["asset_id"])
             if written % 10 == 0:
                 rate = written / max(time.monotonic() - started, 1e-6)
@@ -363,7 +369,15 @@ def run_render(
             except Exception:
                 pass
     video_path = None
+    manifest_path = None
     if written:
+        manifest_path = out_dir / "manifest.csv"
+        with manifest_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(["frame", "asset_id", "date", "yaw", "pitch", "url"])
+            for frame_no, asset_id, day, yaw, pitch in manifest_rows:
+                writer.writerow([frame_no, asset_id, day, yaw, pitch,
+                                 f"{cfg.base_url}/photos/{asset_id}"])
         mp4 = out_dir / f"{person_display}.mp4"
         if _make_video(frames_dir, mp4, cfg.fps):
             video_path = str(mp4)
@@ -377,6 +391,7 @@ def run_render(
         "frames": written,
         "winners": used_assets,
         "video": video_path,
+        "manifest": str(manifest_path) if manifest_path else None,
         "out_dir": str(out_dir),
         "elapsed_s": round(time.monotonic() - started, 1),
     }

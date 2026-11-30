@@ -110,6 +110,15 @@ def run_scan(cfg: Config, person_name: str) -> dict:
             faces_payload: list[dict] | None = None
             if needs_refresh:
                 faces_payload = client.get_faces(asset_id)
+                # mislabel corrections: diff the fresh payload against stored
+                # face ids — vanished faces are soft-state marked, reappearing
+                # ones (upsert below) clear the mark
+                fresh_ids = {f["id"] for f in faces_payload}
+                for stored in conn.execute(
+                    "SELECT id, gone_at FROM faces WHERE asset_id = ?", (asset_id,)
+                ):
+                    if stored["id"] not in fresh_ids:
+                        db.mark_face_gone(conn, stored["id"])
 
             dims = None
             for face in faces_payload or []:

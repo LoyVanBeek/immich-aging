@@ -25,8 +25,9 @@ def _cfg(url: str, tmp_path) -> Config:
 
 def test_schema_migrates_to_latest(tmp_path) -> None:
     conn = connect(str(tmp_path / "fresh.sqlite"))
-    # v1 initial; v2 poses.status (WF-3); v3 persons.birth_date (WF-8)
-    assert schema_version(conn) == 3
+    # v1 initial; v2 poses.status (WF-3); v3 persons.birth_date (WF-8);
+    # v4 faces.gone_at (mislabel corrections)
+    assert schema_version(conn) == 4
     conn.close()
 
 
@@ -77,6 +78,38 @@ def test_scan_incremental_and_softstate(tmp_path) -> None:
         assert conn.execute(
             "SELECT COUNT(*) c FROM faces WHERE asset_id = 'a2'"
         ).fetchone()["c"] == 1  # history kept
+
+        # run 4: Dad's face vanishes from a1's payload (mislabel corrected
+        # away / face deleted) → soft-state gone, Mom's face unaffected
+        del fake.faces["a1"][1]  # index 1 = Dad
+        fake.assets["a1"]["updatedAt"] = "2026-03-01T00:00:00.000Z"
+        s4 = run_scan(cfg, "Mom")
+        assert s4["faces_added"] == 0
+        dad = conn.execute(
+            "SELECT gone_at FROM faces WHERE id = 'f-a1-p-dad'"
+        ).fetchone()
+        mom = conn.execute(
+            "SELECT gone_at FROM faces WHERE id = 'f-a1-p-mom'"
+        ).fetchone()
+        assert dad["gone_at"] is not None and mom["gone_at"] is None
+
+        # run 5: the face reappears (correction reversed) → mark cleared
+        fake.faces["a1"].append(
+            {
+                "id": "f-a1-p-dad",
+                "boundingBoxX1": 10, "boundingBoxY1": 20,
+                "boundingBoxX2": 110, "boundingBoxY2": 120,
+                "person": {"id": "p-dad", "name": "Dad"},
+                "sourceType": "machine-learning",
+                "imageWidth": 1000, "imageHeight": 800,
+            }
+        )
+        fake.assets["a1"]["updatedAt"] = "2026-03-02T00:00:00.000Z"
+        run_scan(cfg, "Mom")
+        dad = conn.execute(
+            "SELECT gone_at, person_id FROM faces WHERE id = 'f-a1-p-dad'"
+        ).fetchone()
+        assert dad["gone_at"] is None and dad["person_id"] == "p-dad"
 
         conn.close()
     finally:
