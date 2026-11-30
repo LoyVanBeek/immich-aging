@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import time
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import cv2
@@ -120,19 +120,22 @@ def print_clusters(clusters: list[dict]) -> None:
         )
 
 
-def _winners(cluster: dict, bucket_months: int) -> list[tuple[str, list[dict]]]:
-    """Per bucket: all members sorted by pose distance (then date) to the center."""
-    by_month = defaultdict(list)
+def _winners(cluster: dict, bucket_days: int) -> list[tuple[str, list[dict]]]:
+    """Per bucket: all members sorted by pose distance (then date) to the center.
+    Buckets are day-spans aligned from the cluster's earliest date."""
+    by_day = defaultdict(list)
     for face in cluster["faces"]:
-        by_month[face["date"][:7]].append(face)
-    months_sorted = sorted(by_month)
-    step = max(1, bucket_months)
-    bucket_start = {
-        month: months_sorted[(i // step) * step] for i, month in enumerate(months_sorted)
-    }
+        by_day[face["date"][:10]].append(face)
+    days_sorted = sorted(by_day)
+    step = max(1, bucket_days)
+    base = date.fromisoformat(days_sorted[0]).toordinal()
+    bucket_start: dict[str, str] = {}
+    for day in days_sorted:
+        ordinal = date.fromisoformat(day).toordinal()
+        bucket_start[day] = date.fromordinal(base + ((ordinal - base) // step) * step).isoformat()
     buckets = defaultdict(list)
     for face in cluster["faces"]:
-        buckets[bucket_start[face["date"][:7]]].append(face)
+        buckets[bucket_start[face["date"][:10]]].append(face)
     cy, cp = cluster["center"]
     winners = []
     for start in sorted(buckets):
@@ -320,7 +323,7 @@ def run_render(
             f"cluster #{index} out of range — {len(clusters)} clusters (see --list-clusters)"
         )
     chosen = clusters[index - 1]
-    winners = _winners(chosen, cfg.bucket_months)
+    winners = _winners(chosen, cfg.bucket_days)
     person_display = person["name"] or person_name
     client = client or ImmichClient(cfg.base_url, cfg.api_key)
     own = landmarker if landmarker is not None else create_landmarker()

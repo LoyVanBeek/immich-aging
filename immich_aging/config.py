@@ -38,9 +38,9 @@ class Config:
     # render knobs (consumed by WF-8/WF-9)
     track: str = "constant"  # constant | sweep
     max_spread_deg: float = 15.0
-    bucket_months: int = 1
+    bucket_days: int = 30
     frame_size: int = 512
-    fps: float = 6.0
+    fps: float = 12.0
     sweep_start_yaw: float = -30.0
     sweep_end_yaw: float = 30.0
     pose_method: str = "mediapipe_facelandmarker"
@@ -64,9 +64,9 @@ def load_config(config_path: str | None, overrides: dict | None = None) -> Confi
         include_archived=values.get("scan", {}).get("include_archived", True),
         track=values.get("render", {}).get("track", "constant"),
         max_spread_deg=values.get("render", {}).get("max_spread_deg", 15.0),
-        bucket_months=values.get("render", {}).get("bucket_months", 1),
+        bucket_days=values.get("render", {}).get("bucket_days", 30),
         frame_size=values.get("render", {}).get("frame_size", 512),
-        fps=values.get("render", {}).get("fps", 6.0),
+        fps=values.get("render", {}).get("fps", 12.0),
         sweep_start_yaw=values.get("render", {}).get("sweep_start_yaw", -30.0),
         sweep_end_yaw=values.get("render", {}).get("sweep_end_yaw", 30.0),
         pose_method=values.get("pose", {}).get("method", "mediapipe_facelandmarker"),

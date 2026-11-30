@@ -9,7 +9,7 @@ A small Python CLI that turns one Person's Immich photos into a chronologically 
 ## Pipeline
 
 - **Scan** (expensive, once, then incremental): resolve Person by name → `POST /search/metadata` (personIds filter, archived included, trashed/locked excluded, ordered by `fileCreatedAt` asc, cursor pagination) → `GET /faces` per asset → preview thumbnails → FaceLandmarker → yaw/pitch from its pose matrix → everything into `immich-aging.db`.
-- **Render** (offline, seconds): cluster on yaw/pitch within the Spread knob → auto-pick best-Coverage cluster (`--list-clusters` / `--cluster N` override) → Time buckets (default 1 month, EXIF local time, empty skipped) → Winner per bucket (closest to that bucket's Pose target) → download originals for Winners only → aligned square crops (eyes level, fixed scale, frame size default 512) → numbered `0001.jpg…` frames in a per-render output folder → optional MP4/GIF via ffmpeg when present (fps default 6).
+- **Render** (offline, seconds): cluster on yaw/pitch within the Spread knob → auto-pick best-Coverage cluster (`--list-clusters` / `--cluster N` override) → Time buckets (day-span, default 30 days, EXIF local time, empty skipped) → Winner per bucket (closest to that bucket's Pose target) → download originals for Winners only → aligned square crops (eyes level, fixed scale, frame size default 512) → numbered `0001.jpg…` frames in a per-render output folder → optional MP4/GIF via ffmpeg when present (fps default 12).
 - **Pose tracks**: **constant** (default — auto-cluster) | **sweep** (yaw pans start→end across the span; pitch stays natural per era).
 
 ## Database

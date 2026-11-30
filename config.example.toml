@@ -11,9 +11,9 @@ include_archived = true              # archived photos count as candidates
 [render]
 track = "constant"                   # constant | sweep
 max_spread_deg = 15.0                # Spread knob: max degrees from Pose target
-bucket_months = 1                    # Time bucket size (EXIF local time)
+bucket_days = 30                     # Time bucket span in days (7=weekly, 30≈monthly)
 frame_size = 512                     # aligned square crop edge in px
-fps = 6.0                            # MP4 playback speed
+fps = 12.0                           # MP4 playback speed
 sweep_start_yaw = -30.0              # sweep: yaw at the oldest end
 sweep_end_yaw = 30.0                 # sweep: yaw at the newest end
 # output_dir = "output"

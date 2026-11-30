@@ -55,7 +55,7 @@ _Avoid_: false positive, bad face
 ### Timeline
 
 **Time bucket**:
-The chronological sampling window (default one calendar month, EXIF local time); at most one frame per bucket.
+The chronological sampling window — a span of days aligned from the cluster's earliest date (7 = weekly, 30 ≈ monthly); at most one frame per bucket.
 _Avoid_: period, cluster
 
 **Winner**:

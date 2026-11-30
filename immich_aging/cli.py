@@ -23,7 +23,8 @@ def _add_render_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--output-dir")
     parser.add_argument("--track", choices=["constant", "sweep"])
     parser.add_argument("--max-spread", type=float, help="Spread knob in degrees")
-    parser.add_argument("--bucket-months", type=int)
+    parser.add_argument("--bucket-days", type=int,
+                        help="Time bucket span in days (7=weekly, 30≈monthly)")
     parser.add_argument("--frame-size", type=int)
     parser.add_argument("--fps", type=float)
     parser.add_argument("--sweep-start-yaw", type=float)
@@ -124,7 +125,7 @@ def main(argv: list[str] | None = None) -> None:
                 "output_dir": args.output_dir,
                 "track": args.track,
                 "max_spread_deg": args.max_spread,
-                "bucket_months": args.bucket_months,
+                "bucket_days": args.bucket_days,
                 "frame_size": args.frame_size,
                 "fps": args.fps,
                 "sweep_start_yaw": args.sweep_start_yaw,
@@ -155,7 +156,7 @@ def main(argv: list[str] | None = None) -> None:
                 "output_dir": args.output_dir,
                 "track": args.track,
                 "max_spread_deg": args.max_spread,
-                "bucket_months": args.bucket_months,
+                "bucket_days": args.bucket_days,
                 "frame_size": args.frame_size,
                 "fps": args.fps,
                 "sweep_start_yaw": args.sweep_start_yaw,

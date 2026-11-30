@@ -47,6 +47,6 @@ Settled in WF-5 (2026-11-30); migrated to v2 in WF-3 (poses.status, 2026-11-30).
 
 1. **Never DELETE** from `persons`, `assets`, `faces`, `poses` — only insert, update, and set `missing_at`.
 2. Render reads pose by the **method pinned in config** (latest `method_version` for that method, `status = 'ok'` rows only); switching methods never destroys old rows.
-3. Bucketing groups by `local_date_time` (fallback `file_created_at`); ordering uses `file_created_at`.
+3. Bucketing groups by `local_date_time` day (fallback `file_created_at`), winnowed into `bucket_days` spans; ordering uses `file_created_at`.
 4. Preview pixels live as JPEG files in the preview cache dir — never in the DB; `assets.preview_path` points at them.
 5. The DB records **scans only** — render runs are not recorded (decision, 2026-11-30); reproducibility of a render comes from its config flags.
