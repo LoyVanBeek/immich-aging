@@ -18,12 +18,13 @@ The `immich-aging` CLI exists in this repo and has produced a first real animati
 - One Person per run; archived photos included, trashed/locked excluded; one Frame per Time bucket, empty buckets skipped.
 - Config: TOML + CLI overrides — Spread knob (degrees), bucket size, frame size, fps, track mode, sweep start/end yaw, output dir.
 - Accepted limitations: detector misses invisible; gap years skipped; Pose is "roughly" grade.
-- Tracker: local markdown. Claim = set `assignee` in the ticket's frontmatter before working it. Close = `status: closed` + a `## Resolution` section + one line added to Decisions so far.
+- Tracker: local markdown. Claim = set `assignee` in the ticket's frontmatter before working it. Close = `status: closed` + a `## Resolution` section + one line added to Decisions so far. **Git hygiene: end every session with HEAD on `main`** — a restart can strand whatever branch HEAD was parked on (this exact race cost a merge on 2026-11-30); throwaway research branches are for commits, never for parking.
 
 ## Decisions so far
 
 - [Immich API facts — what the server gives vs what the tool computes](tickets/WF-1-immich-api-facts.md): `POST /search/metadata` (personIds, cursor pages), `GET /faces` (bbox only — no landmarks/pose/score), `fileCreatedAt` for ordering, originals vs previews, `x-api-key` + required scopes; Pose and crops are the tool's own job.
 - [Is MediaPipe FaceMesh the right pose dependency in 2026?](tickets/WF-2-mediapipe-currency.md): keep MediaPipe, switch to Tasks **FaceLandmarker** (`mediapipe >= 1.2.3`) — first-class pose matrix, no PnP; legacy FaceMesh is gone from 1.x wheels; dlib stays plan-B (its landmark model is non-commercial). Findings: [research-notes/mediapipe-currency.md](../research-notes/mediapipe-currency.md).
+- [Database schema — durable, incremental, all-faces](tickets/WF-5-database-schema.md): pose history per method+version, soft-state missing assets, previews as files, versioned migrations, pose for the target person only; render runs **not** recorded (owner's call) — spec in [docs/db-schema.md](../docs/db-schema.md).
 
 ## Not yet specified
 
