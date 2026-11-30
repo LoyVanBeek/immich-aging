@@ -21,3 +21,5 @@ sweep_end_yaw = 30.0                 # sweep: yaw at the newest end
 [pose]
 method = "mediapipe_facelandmarker"  # which pose rows render pins (WF-7+)
 method_version = "1"                 # bump to re-pose under a new convention
+min_bbox_px = 200                    # faces smaller than this in the original → too_small;
+                                     # lowering it: ALSO bump method_version to re-judge rows

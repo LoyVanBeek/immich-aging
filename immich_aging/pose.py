@@ -24,7 +24,6 @@ from . import db
 from .config import Config
 
 MODEL = Path("assets/face_landmarker.task")
-MIN_BBOX_PX = 200
 _BATCH = 250
 
 
@@ -98,6 +97,9 @@ def run_pose(
     re_pose: bool = False,
     landmarker=None,
 ) -> dict:
+    """Threshold note: `pose.min_bbox_px` is part of the method's semantics —
+    changing it requires bumping `pose.method_version` so already-'too_small'
+    rows get re-judged (they count as done for the pinned pair otherwise)."""
     conn = db.connect(cfg.db_path)
     try:
         person = conn.execute(
@@ -182,7 +184,7 @@ def run_pose(
         try:
             for index, face in enumerate(todo, start=1):
                 box_w, box_h = face["x2"] - face["x1"], face["y2"] - face["y1"]
-                if box_w < MIN_BBOX_PX or box_h < MIN_BBOX_PX:
+                if box_w < cfg.pose_min_bbox_px or box_h < cfg.pose_min_bbox_px:
                     status, angles = "too_small", None
                 else:
                     image = cv2.imread(face["preview_path"])

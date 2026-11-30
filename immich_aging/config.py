@@ -45,6 +45,7 @@ class Config:
     sweep_end_yaw: float = 30.0
     pose_method: str = "mediapipe_facelandmarker"
     pose_method_version: str = "1"
+    pose_min_bbox_px: int = 200
 
 
 def load_config(config_path: str | None, overrides: dict | None = None) -> Config:
@@ -70,6 +71,7 @@ def load_config(config_path: str | None, overrides: dict | None = None) -> Confi
         sweep_end_yaw=values.get("render", {}).get("sweep_end_yaw", 30.0),
         pose_method=values.get("pose", {}).get("method", "mediapipe_facelandmarker"),
         pose_method_version=values.get("pose", {}).get("method_version", "1"),
+        pose_min_bbox_px=values.get("pose", {}).get("min_bbox_px", 200),
     )
 
     cfg.base_url = os.environ.get("IMMICH_BASE_URL", cfg.base_url).rstrip("/")
