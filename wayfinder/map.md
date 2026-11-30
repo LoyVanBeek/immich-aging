@@ -23,6 +23,7 @@ The `immich-aging` CLI exists in this repo and has produced a first real animati
 ## Decisions so far
 
 - [Immich API facts — what the server gives vs what the tool computes](tickets/WF-1-immich-api-facts.md): `POST /search/metadata` (personIds, cursor pages), `GET /faces` (bbox only — no landmarks/pose/score), `fileCreatedAt` for ordering, originals vs previews, `x-api-key` + required scopes; Pose and crops are the tool's own job.
+- [Is MediaPipe FaceMesh the right pose dependency in 2026?](tickets/WF-2-mediapipe-currency.md): keep MediaPipe, switch to Tasks **FaceLandmarker** (`mediapipe >= 1.2.3`) — first-class pose matrix, no PnP; legacy FaceMesh is gone from 1.x wheels; dlib stays plan-B (its landmark model is non-commercial). Findings: [research-notes/mediapipe-currency.md](../research-notes/mediapipe-currency.md).
 
 ## Not yet specified
 

@@ -8,7 +8,7 @@ A small Python CLI that turns one Person's Immich photos into a chronologically 
 
 ## Pipeline
 
-- **Scan** (expensive, once, then incremental): resolve Person by name → `POST /search/metadata` (personIds filter, archived included, trashed/locked excluded, ordered by `fileCreatedAt` asc, cursor pagination) → `GET /faces` per asset → preview thumbnails → FaceMesh landmarks → yaw/pitch via PnP → everything into `immich-aging.db`.
+- **Scan** (expensive, once, then incremental): resolve Person by name → `POST /search/metadata` (personIds filter, archived included, trashed/locked excluded, ordered by `fileCreatedAt` asc, cursor pagination) → `GET /faces` per asset → preview thumbnails → FaceLandmarker → yaw/pitch from its pose matrix → everything into `immich-aging.db`.
 - **Render** (offline, seconds): cluster on yaw/pitch within the Spread knob → auto-pick best-Coverage cluster (`--list-clusters` / `--cluster N` override) → Time buckets (default 1 month, EXIF local time, empty skipped) → Winner per bucket (closest to that bucket's Pose target) → download originals for Winners only → aligned square crops (eyes level, fixed scale, frame size default 512) → numbered `0001.jpg…` frames in a per-render output folder → optional MP4/GIF via ffmpeg when present (fps default 6).
 - **Pose tracks**: **constant** (default — auto-cluster) | **sweep** (yaw pans start→end across the span; pitch stays natural per era).
 
@@ -24,7 +24,7 @@ A small Python CLI that turns one Person's Immich photos into a chronologically 
 - Scan on previews; originals only for Winners.
 - SQLite durable + incremental; all faces stored.
 - Archived photos included; trashed/locked excluded; one Person per run.
-- MediaPipe FaceMesh chosen, pending the currency check (dlib 68-pt + PnP is the documented fallback).
+- MediaPipe Tasks FaceLandmarker (`mediapipe >= 1.2.3`) — pose read from `facial_transformation_matrixes`, no PnP; model bundle vendored (Apache-2.0). dlib is the documented plan-B (its landmark model is non-commercial).
 - Frames + MP4 only — no contact sheet, no web UI.
 
 ## Accepted limitations

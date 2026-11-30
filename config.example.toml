@@ -19,4 +19,4 @@ sweep_end_yaw = 30.0                 # sweep: yaw at the newest end
 # output_dir = "output"
 
 [pose]
-method = "mediapipe_facemesh"        # which pose rows render pins (WF-7+)
+method = "mediapipe_facelandmarker"  # which pose rows render pins (WF-7+)
