@@ -1,16 +1,375 @@
-"""Render: turns Database contents into aligned numbered frames (+ optional MP4).
+"""Render: Database → pose-consistent chronological aligned frames + <Person>.mp4.
 
-Not built yet — by design. WF-7 writes pose rows, WF-8 implements the constant
-track (clusters, Coverage, buckets, Winners, alignment, frames), WF-9 the sweep
-track. This skeleton keeps the `render`/`run` CLI surface stable from day one.
+Constant track (WF-8): cluster the Person's ok-pose Faces on yaw/pitch within
+the Spread knob, auto-pick the cluster with best Coverage (`--cluster N`
+overrides), bucket by month (EXIF local time, empty skipped), Winner per
+bucket = member closest to the cluster center, chronological sanity via the
+Person's birthDate, aligned square crop (iris-anchored affine; original pixels
+with preview fallback), numbered frames, MP4 via ffmpeg when available.
 """
 from __future__ import annotations
 
+import math
+import shutil
+import subprocess
+import time
+from collections import defaultdict
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import mediapipe as mp
+import numpy as np
+
+from . import db
 from .config import Config
+from .immich import ImmichClient
+from .pose import _spread, create_landmarker
+
+EYE_TARGET_FRAC = 0.40   # interocular distance as a fraction of the frame
+EYE_HEIGHT_FRAC = 0.42   # eye-line height in the frame
+IRIS_RIGHT = (468, 469, 470, 471, 472)
+IRIS_LEFT = (473, 474, 475, 476, 477)
+_ORIGINALS = Path("originals")
 
 
-def run_render(cfg: Config, person_name: str) -> None:
-    raise SystemExit(
-        "render is not built yet: pose estimation (WF-7) and the render tickets "
-        "(WF-8 constant, WF-9 sweep) come next on the map. `scan` works today."
+# -- selection ---------------------------------------------------------------
+
+def _clusters_for(cfg: Config, person_name: str):
+    conn = db.connect(cfg.db_path)
+    try:
+        person = conn.execute(
+            "SELECT id, name, birth_date FROM persons WHERE name = ?", (person_name,)
+        ).fetchone()
+        if person is None:
+            raise SystemExit(
+                f"person {person_name!r} not in the Database — run `scan {person_name}` first"
+            )
+        faces = _load_faces(conn, person["id"], cfg.pose_method,
+                            cfg.pose_method_version, person["birth_date"])
+    finally:
+        conn.close()
+    if not faces:
+        raise SystemExit(
+            f"no ok pose rows for {person_name!r} — run `pose {person_name}` first"
+        )
+    return person, _cluster(faces, cfg.max_spread_deg)
+
+
+def _load_faces(conn, person_id: str, method: str, version: str, birth_date: str | None):
+    rows = conn.execute(
+        """
+        SELECT f.id, f.asset_id, f.x1, f.y1, f.x2, f.y2,
+               a.image_width, a.image_height, a.preview_path,
+               a.local_date_time, a.file_created_at,
+               p.yaw, p.pitch
+        FROM poses p
+        JOIN faces f ON f.id = p.face_id
+        JOIN assets a ON a.id = f.asset_id
+        WHERE p.method = ? AND p.method_version = ? AND p.status = 'ok'
+          AND f.person_id = ? AND a.missing_at IS NULL
+          AND a.preview_path IS NOT NULL
+        ORDER BY COALESCE(a.local_date_time, a.file_created_at)
+        """,
+        (method, version, person_id),
+    ).fetchall()
+    faces = []
+    for row in rows:
+        date = row["local_date_time"] or row["file_created_at"] or ""
+        if birth_date and date[:10] < birth_date:  # chronological sanity (WF-8)
+            continue
+        faces.append(dict(row) | {"date": date})
+    return faces
+
+
+def _cluster(faces: list[dict], max_spread_deg: float) -> list[dict]:
+    """Greedy, date-ordered, deterministic: join the nearest center within spread."""
+    clusters: list[dict] = []
+    for face in faces:
+        best, best_dist = None, None
+        for cluster in clusters:
+            n = len(cluster["faces"])
+            cy, cp = cluster["sy"] / n, cluster["sp"] / n
+            dist = math.hypot(face["yaw"] - cy, face["pitch"] - cp)
+            if dist <= max_spread_deg and (best is None or dist < best_dist):
+                best, best_dist = cluster, dist
+        if best is None:
+            best = {"faces": [], "sy": 0.0, "sp": 0.0}
+            clusters.append(best)
+        best["faces"].append(face)
+        best["sy"] += face["yaw"]
+        best["sp"] += face["pitch"]
+    for cluster in clusters:
+        n = max(1, len(cluster["faces"]))
+        cluster["center"] = (cluster["sy"] / n, cluster["sp"] / n)
+        cluster["months"] = sorted({f["date"][:7] for f in cluster["faces"]})
+    clusters.sort(key=lambda c: (-len(c["months"]), -len(c["faces"])))
+    return clusters
+
+
+def print_clusters(clusters: list[dict]) -> None:
+    print(f"{len(clusters)} pose clusters (spread knob applied); best coverage first:")
+    for i, cluster in enumerate(clusters, start=1):
+        cy, cp = cluster["center"]
+        months = cluster["months"]
+        span = f"{months[0]}..{months[-1]}" if months else "-"
+        print(
+            f"  #{i}: {len(cluster['faces']):4d} faces, {len(months):3d} months ({span}), "
+            f"center yaw {cy:6.1f} pitch {cp:6.1f}"
+        )
+
+
+def _winners(cluster: dict, bucket_months: int) -> list[tuple[str, list[dict]]]:
+    """Per bucket: all members sorted by pose distance (then date) to the center."""
+    by_month = defaultdict(list)
+    for face in cluster["faces"]:
+        by_month[face["date"][:7]].append(face)
+    months_sorted = sorted(by_month)
+    step = max(1, bucket_months)
+    bucket_start = {
+        month: months_sorted[(i // step) * step] for i, month in enumerate(months_sorted)
+    }
+    buckets = defaultdict(list)
+    for face in cluster["faces"]:
+        buckets[bucket_start[face["date"][:7]]].append(face)
+    cy, cp = cluster["center"]
+    winners = []
+    for start in sorted(buckets):
+        candidates = sorted(
+            buckets[start],
+            key=lambda f: (math.hypot(f["yaw"] - cy, f["pitch"] - cp), f["date"], f["id"]),
+        )
+        winners.append((start, candidates))
+    return winners
+
+
+# -- alignment ---------------------------------------------------------------
+
+def _centroid(landmarks, indices) -> tuple[float, float]:
+    xs = [landmarks[i].x for i in indices]
+    ys = [landmarks[i].y for i in indices]
+    return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def _eye_points(landmarks):
+    if len(landmarks) >= 478:
+        rx, ry = _centroid(landmarks, IRIS_RIGHT)
+        lx, ly = _centroid(landmarks, IRIS_LEFT)
+    else:  # legacy 468 mesh: eye corners as anchors
+        rx, ry = _centroid(landmarks, (33, 133))
+        lx, ly = _centroid(landmarks, (362, 263))
+    if lx > rx:  # image-left eye first, always
+        (lx, ly), (rx, ry) = (rx, ry), (lx, ly)
+    return (lx, ly), (rx, ry)
+
+
+def _eye_affine(eye_l, eye_r, frame_size: int):
+    """Affine that levels the eye line, scales it to EYE_TARGET_FRAC, and puts
+    the eye midpoint at (frame center x, EYE_HEIGHT_FRAC y)."""
+    dx, dy = eye_r[0] - eye_l[0], eye_r[1] - eye_l[1]
+    angle = math.degrees(math.atan2(dy, dx))
+    dist = math.hypot(dx, dy) or 1.0
+    scale = (EYE_TARGET_FRAC * frame_size) / dist
+    cx, cy = (eye_l[0] + eye_r[0]) / 2, (eye_l[1] + eye_r[1]) / 2
+    m = cv2.getRotationMatrix2D((cx, cy), angle, scale)
+    dst_x, dst_y = frame_size / 2, EYE_HEIGHT_FRAC * frame_size
+    # SET the translation (the matrix already center-rotates; += would
+    # double-count it) so the eye midpoint lands exactly on the target.
+    m[0, 2] = dst_x - (m[0, 0] * cx + m[0, 1] * cy)
+    m[1, 2] = dst_y - (m[1, 0] * cx + m[1, 1] * cy)
+    return m
+
+
+# -- pixels ------------------------------------------------------------------
+
+def _crop_region(image, face, scale: float):
+    x1, y1 = int(face["x1"] * scale), int(face["y1"] * scale)
+    x2, y2 = int(face["x2"] * scale), int(face["y2"] * scale)
+    mx, my = int((x2 - x1) * 0.6), int((y2 - y1) * 0.6)
+    height, width = image.shape[:2]
+    return (max(0, x1 - mx), max(0, y1 - my), min(width, x2 + mx), min(height, y2 + my))
+
+
+def _load_source(face: dict, client: ImmichClient):
+    """(image, crop_box, scale) — original first, preview fallback. Box is in
+    the returned image's pixel coords; face['image_width'] is the bbox basis."""
+    original_path = _ORIGINALS / f"{face['asset_id']}.bin"
+    if not original_path.exists():
+        try:
+            original_path.write_bytes(client.get_original(face["asset_id"]))
+        except Exception as exc:  # network/permission hiccup → preview fallback
+            print(f"original download failed for {face['asset_id'][:8]}: {exc}")
+    if original_path.exists():
+        data = original_path.read_bytes()
+        image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if image is not None:
+            return image, _crop_region(image, face, 1.0)
+    if face["preview_path"]:
+        image = cv2.imread(face["preview_path"])
+        if image is not None:
+            scale = image.shape[1] / face["image_width"]
+            return image, _crop_region(image, face, scale)
+    return None, None
+
+
+def _build_frame(face: dict, client: ImmichClient, landmarker, frame_size: int):
+    source, box = _load_source(face, client)
+    if source is None:
+        return None
+    crop = source[box[1]:box[3], box[0]:box[2]]
+    if crop.size == 0:
+        return None
+    result = landmarker.detect(
+        mp.Image(image_format=mp.ImageFormat.SRGB,
+                 data=cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
     )
+    if not result.face_landmarks:
+        return None
+    index = max(range(len(result.face_landmarks)),
+                key=lambda i: _spread(result.face_landmarks[i]))
+    landmarks = result.face_landmarks[index]
+    eye_l, eye_r = _eye_points(landmarks)
+    width, height = box[2] - box[0], box[3] - box[1]
+    eye_l = (box[0] + eye_l[0] * width, box[1] + eye_l[1] * height)
+    eye_r = (box[0] + eye_r[0] * width, box[1] + eye_r[1] * height)
+    affine = _eye_affine(eye_l, eye_r, frame_size)
+    return cv2.warpAffine(source, affine, (frame_size, frame_size),
+                          flags=cv2.INTER_LANCZOS4, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _unaligned_frame(image, box, frame_size: int):
+    """Last-resort frame for buckets where nothing landmarked."""
+    crop = image[box[1]:box[3], box[0]:box[2]]
+    canvas = np.full((frame_size, frame_size, 3), 128, np.uint8)
+    if crop.size == 0:
+        return canvas
+    height, width = crop.shape[:2]
+    factor = frame_size / max(height, width)
+    crop = cv2.resize(crop, (max(1, int(width * factor)), max(1, int(height * factor))),
+                      interpolation=cv2.INTER_CUBIC)
+    ch, cw = crop.shape[:2]
+    y0, x0 = (frame_size - ch) // 2, (frame_size - cw) // 2
+    canvas[y0:y0 + ch, x0:x0 + cw] = crop
+    return canvas
+
+
+# -- video -------------------------------------------------------------------
+
+def _make_video(frames_dir: Path, mp4_path: Path, fps: float) -> bool:
+    if not shutil.which("ffmpeg"):
+        print("ffmpeg not found — frames written; install ffmpeg for the MP4")
+        return False
+    result = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps),
+         "-i", str(frames_dir / "%04d.jpg"),
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4_path)],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        print(f"ffmpeg failed: {result.stderr[-300:]}")
+        return False
+    return True
+
+
+def _make_gif(frames_dir: Path, gif_path: Path, fps: float) -> bool:
+    if not shutil.which("ffmpeg"):
+        return False
+    result = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(fps),
+         "-i", str(frames_dir / "%04d.jpg"),
+         "-vf", "scale=320:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse",
+         str(gif_path)],
+        capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        print(f"gif failed: {result.stderr[-200:]}")
+        return False
+    return True
+
+
+# -- entry points ------------------------------------------------------------
+
+def list_clusters(cfg: Config, person_name: str) -> None:
+    _, clusters = _clusters_for(cfg, person_name)
+    print_clusters(clusters)
+
+
+def run_render(
+    cfg: Config,
+    person_name: str,
+    cluster_override: int | None = None,
+    list_only: bool = False,
+    gif: bool = False,
+    client: ImmichClient | None = None,
+    landmarker=None,
+) -> dict:
+    if cfg.track == "sweep":
+        raise SystemExit("sweep track comes with WF-9 — only 'constant' renders today")
+    person, clusters = _clusters_for(cfg, person_name)
+    if list_only:
+        print_clusters(clusters)
+        return {"clusters": len(clusters)}
+    index = cluster_override or 1
+    if not 1 <= index <= len(clusters):
+        raise SystemExit(
+            f"cluster #{index} out of range — {len(clusters)} clusters (see --list-clusters)"
+        )
+    chosen = clusters[index - 1]
+    winners = _winners(chosen, cfg.bucket_months)
+    person_display = person["name"] or person_name
+    client = client or ImmichClient(cfg.base_url, cfg.api_key)
+    own = landmarker if landmarker is not None else create_landmarker()
+    out_dir = Path(cfg.output_dir) / person_display / datetime.now().strftime("%Y%m%d-%H%M%S")
+    frames_dir = out_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    written = 0
+    used_assets: list[str] = []
+    try:
+        for number, (bucket, candidates) in enumerate(winners, start=1):
+            frame, chosen_face = None, None
+            for candidate in candidates:
+                built = _build_frame(candidate, client, own, cfg.frame_size)
+                if built is not None:
+                    frame, chosen_face = built, candidate
+                    break
+            if frame is None:
+                face = candidates[0]
+                source, box = _load_source(face, client)
+                if source is not None:
+                    frame = _unaligned_frame(source, box, cfg.frame_size)
+                    chosen_face = face
+            if frame is None or chosen_face is None:
+                continue
+            cv2.imwrite(str(frames_dir / f"{number:04d}.jpg"), frame,
+                        [cv2.IMWRITE_JPEG_QUALITY, 92])
+            written += 1
+            used_assets.append(chosen_face["asset_id"])
+            if written % 10 == 0:
+                rate = written / max(time.monotonic() - started, 1e-6)
+                print(f"frames {written}/{len(winners)} ({rate:.1f} frames/s)", flush=True)
+    finally:
+        if landmarker is None:
+            try:
+                own.close()
+            except Exception:
+                pass
+    video_path = None
+    if written:
+        mp4 = out_dir / f"{person_display}.mp4"
+        if _make_video(frames_dir, mp4, cfg.fps):
+            video_path = str(mp4)
+        if gif:
+            _make_gif(frames_dir, out_dir / f"{person_display}.gif", cfg.fps)
+    counts = {
+        "person": person_display,
+        "cluster_index": index,
+        "faces_in_cluster": len(chosen["faces"]),
+        "buckets": len(winners),
+        "frames": written,
+        "winners": used_assets,
+        "video": video_path,
+        "out_dir": str(out_dir),
+        "elapsed_s": round(time.monotonic() - started, 1),
+    }
+    return counts

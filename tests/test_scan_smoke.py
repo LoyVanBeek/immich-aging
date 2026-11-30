@@ -25,7 +25,8 @@ def _cfg(url: str, tmp_path) -> Config:
 
 def test_schema_migrates_to_latest(tmp_path) -> None:
     conn = connect(str(tmp_path / "fresh.sqlite"))
-    assert schema_version(conn) == 2  # v1: initial schema; v2: poses.status (WF-3)
+    # v1 initial; v2 poses.status (WF-3); v3 persons.birth_date (WF-8)
+    assert schema_version(conn) == 3
     conn.close()
 
 
@@ -50,9 +51,13 @@ def test_scan_incremental_and_softstate(tmp_path) -> None:
         assert person_ids == {"p-mom", "p-dad"}
         # previews on disk
         assert len(list((tmp_path / "previews").glob("*.jpg"))) == 2
-        # person + embedded persons recorded
+        # person + embedded persons recorded; birthDate captured
         names = {r["name"] for r in conn.execute("SELECT name FROM persons")}
         assert names == {"Mom", "Dad"}
+        birth = conn.execute(
+            "SELECT birth_date FROM persons WHERE id = 'p-mom'"
+        ).fetchone()["birth_date"]
+        assert birth == "2010-01-01"
 
         # run 2: one new asset, one changed asset — nothing duplicated
         fake.add_asset("a3", taken="2021-06-01T10:00:00.000Z", local="2021-06-01T12:00:00.000+02:00")

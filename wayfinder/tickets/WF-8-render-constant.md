@@ -3,7 +3,7 @@ id: WF-8
 title: Render (constant) — clusters, Coverage, buckets, aligned frames
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: agent
 blocked-by: [WF-7]
 parent: ../map.md
 ---

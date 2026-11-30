@@ -36,6 +36,11 @@ class ImmichClient:
         self._check(response)
         return response.json()
 
+    def get_person(self, person_id: str) -> dict:
+        response = self._http.get(f"/people/{person_id}")
+        self._check(response)
+        return response.json()
+
     def list_people(self, max_pages: int = 10) -> list[dict]:
         people: list[dict] = []
         page = 1
@@ -96,6 +101,11 @@ class ImmichClient:
         response = self._http.get("/faces", params={"id": asset_id})
         self._check(response)
         return response.json()
+
+    def get_original(self, asset_id: str) -> bytes:
+        response = self._http.get(f"/assets/{asset_id}/original")
+        self._check(response)
+        return response.content
 
     def get_preview(self, asset_id: str) -> bytes:
         response = self._http.get(

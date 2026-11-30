@@ -15,7 +15,9 @@ API_KEY = "test-key"
 
 class FakeImmich:
     def __init__(self) -> None:
-        self.persons: dict[str, dict] = {"Mom": {"id": "p-mom", "name": "Mom"}}
+        self.persons: dict[str, dict] = {
+            "Mom": {"id": "p-mom", "name": "Mom", "birthDate": "2010-01-01"}
+        }
         self.assets: dict[str, dict] = {}
         self.faces: dict[str, list] = {}
         self.preview = b"\xff\xd8fake-jpeg-bytes"
@@ -87,6 +89,13 @@ class FakeImmich:
                 if url.path == "/api/faces":
                     asset_id = parse_qs(url.query).get("id", [""])[0]
                     self._send(200, json.dumps(outer.faces.get(asset_id, [])).encode())
+                    return
+                if url.path.startswith("/api/people/"):
+                    pid = url.path.split("/")[-1]
+                    person = next(
+                        (p for p in outer.persons.values() if p.get("id") == pid), None
+                    )
+                    self._send(200, json.dumps(person).encode())
                     return
                 parts = url.path.split("/")
                 if len(parts) == 5 and parts[2] == "assets" and parts[4] == "thumbnail":

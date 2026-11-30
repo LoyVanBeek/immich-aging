@@ -68,7 +68,10 @@ def run_scan(cfg: Config, person_name: str) -> dict:
     try:
         person = resolve_person(client, person_name)
         person_id = person["id"]
-        db.upsert_person(conn, person_id, person.get("name"))
+        birth_date = person.get("birthDate")
+        if not birth_date:
+            birth_date = (client.get_person(person_id) or {}).get("birthDate")
+        db.upsert_person(conn, person_id, person.get("name"), birth_date)
         run_id = db.start_scan_run(conn, person_id)
 
         remote = client.search_assets_by_person(

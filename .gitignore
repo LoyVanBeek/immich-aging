@@ -4,6 +4,7 @@ config.toml
 *.db
 output/
 previews/
+originals/
 prototype/out/
 
 # python

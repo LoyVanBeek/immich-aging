@@ -60,6 +60,11 @@ def main(argv: list[str] | None = None) -> None:
     render_p.add_argument("person")
     _add_scan_options(render_p)
     _add_render_options(render_p)
+    render_p.add_argument("--list-clusters", action="store_true",
+                          help="print pose clusters with coverage and exit")
+    render_p.add_argument("--cluster", type=int,
+                          help="render cluster #N (default: best coverage; see --list-clusters)")
+    render_p.add_argument("--gif", action="store_true", help="also write a GIF")
 
     run_p = sub.add_parser("run", help="scan, then pose, then render")
     run_p.add_argument("person")
@@ -126,7 +131,18 @@ def main(argv: list[str] | None = None) -> None:
                 "sweep_end_yaw": args.sweep_end_yaw,
             },
         )
-        render.run_render(cfg, args.person)
+        if args.list_clusters:
+            render.list_clusters(cfg, args.person)
+            return
+        counts = render.run_render(
+            cfg, args.person, cluster_override=args.cluster, gif=args.gif
+        )
+        print(
+            f"Render complete: {counts['person']} — cluster #{counts['cluster_index']} "
+            f"({counts['faces_in_cluster']} faces), {counts['frames']} frames, "
+            f"video={counts['video'] or 'none'} | {counts['elapsed_s']}s"
+        )
+        print(f"  {counts['out_dir']}")
         return
 
     if args.command == "run":

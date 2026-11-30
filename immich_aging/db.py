@@ -79,6 +79,14 @@ MIGRATIONS: list[tuple[int, list[str]]] = [
             "ALTER TABLE poses ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'",
         ],
     ),
+    (
+        3,
+        [
+            # WF-8: Immich's birthDate enables the chronological sanity rule
+            # (faces dated before a Person's birth are excluded at render time).
+            "ALTER TABLE persons ADD COLUMN birth_date TEXT",
+        ],
+    ),
 ]
 
 
@@ -120,15 +128,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def upsert_person(conn: sqlite3.Connection, person_id: str, name: str | None) -> None:
+def upsert_person(
+    conn: sqlite3.Connection, person_id: str, name: str | None, birth_date: str | None = None
+) -> None:
     conn.execute(
         """
-        INSERT INTO persons (id, name, updated_at) VALUES (?, ?, ?)
+        INSERT INTO persons (id, name, birth_date, updated_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             name = excluded.name,
+            birth_date = COALESCE(excluded.birth_date, persons.birth_date),
             updated_at = excluded.updated_at
         """,
-        (person_id, name, utcnow()),
+        (person_id, name, birth_date, utcnow()),
     )
 
 
