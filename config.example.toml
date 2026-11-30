@@ -20,3 +20,4 @@ sweep_end_yaw = 30.0                 # sweep: yaw at the newest end
 
 [pose]
 method = "mediapipe_facelandmarker"  # which pose rows render pins (WF-7+)
+method_version = "1"                 # bump to re-pose under a new convention

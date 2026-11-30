@@ -3,7 +3,7 @@ id: WF-7
 title: Pose into the Database — FaceLandmarker → yaw/pitch rows
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: agent
 blocked-by: [WF-2, WF-3, WF-6]
 parent: ../map.md
 ---

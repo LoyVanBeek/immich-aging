@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 
-from . import __version__, render, scan
+from . import __version__, pose, render, scan
 from .config import load_config
 
 
@@ -61,12 +61,38 @@ def main(argv: list[str] | None = None) -> None:
     _add_scan_options(render_p)
     _add_render_options(render_p)
 
-    run_p = sub.add_parser("run", help="scan, then render")
+    run_p = sub.add_parser("run", help="scan, then pose, then render")
     run_p.add_argument("person")
     _add_scan_options(run_p)
     _add_render_options(run_p)
 
+    pose_p = sub.add_parser(
+        "pose", help="compute FaceLandmarker yaw/pitch for a person's faces into the Database"
+    )
+    pose_p.add_argument("person")
+    pose_p.add_argument("--config")
+    pose_p.add_argument("--db")
+    pose_p.add_argument("--previews")
+    pose_p.add_argument(
+        "--re-pose",
+        action="store_true",
+        help="recompute rows for the pinned pose method+version (other methods untouched)",
+    )
+
     args = parser.parse_args(argv)
+
+    if args.command == "pose":
+        cfg = load_config(
+            args.config, {"db_path": args.db, "previews_dir": args.previews}
+        )
+        counts = pose.run_pose(cfg, args.person, re_pose=args.re_pose)
+        print(
+            f"Pose complete: {counts['person']} — faces={counts['faces']} "
+            f"already_posed={counts['already_posed']} ok={counts['ok']} "
+            f"no_face={counts['no_face']} too_small={counts['too_small']} "
+            f"unreadable={counts['skipped_unreadable']} | {counts['elapsed_s']}s"
+        )
+        return
 
     if args.command == "scan":
         cfg = load_config(
@@ -126,4 +152,9 @@ def main(argv: list[str] | None = None) -> None:
                 "IMMICH_API_KEY (in .env) or [immich] in config.toml."
             )
         _print_scan_summary(scan.run_scan(cfg, args.person))
+        pose_counts = pose.run_pose(cfg, args.person)
+        print(
+            f"Pose complete: {pose_counts['person']} — ok={pose_counts['ok']} "
+            f"no_face={pose_counts['no_face']} too_small={pose_counts['too_small']}"
+        )
         render.run_render(cfg, args.person)
