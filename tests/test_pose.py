@@ -87,6 +87,34 @@ def _seed(tmp_path, faces_spec):
     return cfg
 
 
+class _TwoFaceLandmarker:
+    """Two faces per crop: A small-ish cloud centered (0.2, 0.2), B a large
+    cloud centered (0.8, 0.8) — to prove selection by bbox target."""
+
+    def detect(self, mp_image):
+        a = [_Landmark(0.2 + 0.01 * (i % 3), 0.2) for i in range(10)]
+        b = [_Landmark(0.8 + 0.3 * ((i % 3) - 1), 0.8 + 0.3 * ((i % 2) - 0.5)) for i in range(10)]
+        return types.SimpleNamespace(
+            face_landmarks=[a, b],
+            facial_transformation_matrixes=[matrix_for(5.0, -3.0), matrix_for(-7.0, 4.0)],
+        )
+
+
+def test_detect_face_picks_nearest_to_target():
+    from immich_aging.pose import _face_center, detect_face
+    import numpy as np
+    crop = np.zeros((300, 300, 3), np.uint8)
+    found = detect_face(crop, _TwoFaceLandmarker(), target=(0.78, 0.78))
+    assert found is not None
+    landmarks, yaw, pitch = found
+    center = _face_center(landmarks)
+    assert abs(center[0] - 0.8) < 0.15          # face B, not the neighbor
+    assert abs(yaw - (-7.0)) < 0.01
+    found_largest = detect_face(crop, _TwoFaceLandmarker(), target=None)
+    _, yaw_l, _ = found_largest
+    assert abs(yaw_l - (-7.0)) < 0.01           # no target → largest spread = B
+
+
 def test_pose_statuses_and_increment(tmp_path) -> None:
     # original dims 4000x3000 in all cases
     cfg = _seed(

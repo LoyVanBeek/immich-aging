@@ -21,13 +21,12 @@ from datetime import date, datetime
 from pathlib import Path
 
 import cv2
-import mediapipe as mp
 import numpy as np
 
 from . import db
 from .config import Config
 from .immich import ImmichClient
-from .pose import _spread, create_landmarker
+from .pose import _spread, _target_norm, create_landmarker, detect_face, detect_face
 
 EYE_TARGET_FRAC = 0.40   # interocular distance as a fraction of the frame
 EYE_HEIGHT_FRAC = 0.42   # eye-line height in the frame
@@ -197,9 +196,75 @@ def _crop_region(image, face, scale: float):
     return (max(0, x1 - mx), max(0, y1 - my), min(width, x2 + mx), min(height, y2 + my))
 
 
+def _exif_orientation(data: bytes) -> int:
+    """EXIF orientation (1–8) of a JPEG; 0 when absent or not a JPEG.
+    Minimal scan: APP1 → TIFF IFD0 → tag 0x0112."""
+    if data[:2] != b"\xff\xd8":
+        return 0
+    index = 2
+    try:
+        while index + 4 < len(data):
+            if data[index] != 0xFF:
+                return 0
+            marker = data[index + 1]
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                index += 2
+                continue
+            length = int.from_bytes(data[index + 2:index + 4], "big")
+            if length < 2:
+                return 0
+            if marker == 0xE1 and data[index + 4:index + 10] == b"Exif\x00\x00":
+                return _tiff_orientation(data[index + 10:index + 2 + length])
+            index += 2 + length
+    except (IndexError, ValueError):
+        return 0
+    return 0
+
+
+def _tiff_orientation(tiff: bytes) -> int:
+    if len(tiff) < 8 or tiff[:2] not in (b"II", b"MM"):
+        return 0
+    byteorder = "little" if tiff[:2] == b"II" else "big"
+    if int.from_bytes(tiff[2:4], byteorder) != 42:
+        return 0
+    offset = int.from_bytes(tiff[4:8], byteorder)
+    if offset + 2 > len(tiff):
+        return 0
+    count = int.from_bytes(tiff[offset:offset + 2], byteorder)
+    for i in range(count):
+        entry = tiff[offset + 2 + 12 * i:offset + 14 + 12 * i]
+        if len(entry) < 12:
+            return 0
+        if int.from_bytes(entry[0:2], byteorder) == 0x0112:  # Orientation
+            return int.from_bytes(entry[8:10], byteorder)
+    return 0
+
+
+def _apply_orientation(image, orientation: int):
+    """Apply the EXIF orientation the way Immich's preview pipeline does, so
+    bbox coordinates (stored in oriented space) map onto decoded pixels.
+    Mapping follows PIL's exif_transpose."""
+    if orientation == 2:
+        return cv2.flip(image, 1)
+    if orientation == 3:
+        return cv2.rotate(image, cv2.ROTATE_180)
+    if orientation == 4:
+        return cv2.flip(image, 0)
+    if orientation == 5:
+        return cv2.transpose(image)
+    if orientation == 6:
+        return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
+    if orientation == 7:
+        return cv2.flip(cv2.transpose(image), 1)  # anti-transpose
+    if orientation == 8:
+        return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    return image
+
+
 def _load_source(face: dict, client: ImmichClient):
-    """(image, crop_box, scale) — original first, preview fallback. Box is in
-    the returned image's pixel coords; face['image_width'] is the bbox basis."""
+    """(image, crop_box) — original first (EXIF-oriented), preview fallback.
+    The box is in the returned image's pixel coords; face['image_width'] is
+    the bbox basis (Immich stores oriented dimensions)."""
     original_path = _ORIGINALS / f"{face['asset_id']}.bin"
     if not original_path.exists():
         try:
@@ -213,7 +278,8 @@ def _load_source(face: dict, client: ImmichClient):
     if original_path.exists():
         data = original_path.read_bytes()
         image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        if image is not None:
+        if image is not None:  # imdecode ignores EXIF — apply it ourselves
+            image = _apply_orientation(image, _exif_orientation(data))
             return image, _crop_region(image, face, 1.0)
     if face["preview_path"]:
         image = cv2.imread(face["preview_path"])
@@ -230,15 +296,10 @@ def _build_frame(face: dict, client: ImmichClient, landmarker, frame_size: int):
     crop = source[box[1]:box[3], box[0]:box[2]]
     if crop.size == 0:
         return None
-    result = landmarker.detect(
-        mp.Image(image_format=mp.ImageFormat.SRGB,
-                 data=cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
-    )
-    if not result.face_landmarks:
+    found = detect_face(crop, landmarker, _target_norm(face, source, box))
+    if found is None:
         return None
-    index = max(range(len(result.face_landmarks)),
-                key=lambda i: _spread(result.face_landmarks[i]))
-    landmarks = result.face_landmarks[index]
+    landmarks = found[0]  # the face nearest the recorded bbox — never a neighbor
     eye_l, eye_r = _eye_points(landmarks)
     width, height = box[2] - box[0], box[3] - box[1]
     eye_l = (box[0] + eye_l[0] * width, box[1] + eye_l[1] * height)

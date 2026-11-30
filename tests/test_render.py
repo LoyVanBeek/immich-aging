@@ -114,6 +114,32 @@ def _seed(tmp_path) -> Config:
     return cfg
 
 
+def test_exif_orientation_and_transform():
+    from immich_aging.render import _apply_orientation, _exif_orientation
+
+    def _app1(orientation: int) -> bytes:
+        tiff = b"II" + (42).to_bytes(2, "little") + (8).to_bytes(4, "little")
+        entry = (
+            (274).to_bytes(2, "little") + (3).to_bytes(2, "little")
+            + (1).to_bytes(4, "little") + orientation.to_bytes(2, "little") + b"\x00\x00"
+        )
+        ifd = (1).to_bytes(2, "little") + entry + (0).to_bytes(4, "little")
+        exif = b"Exif\x00\x00" + tiff + ifd
+        return b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif
+
+    jpeg = b"\xff\xd8" + _app1(6) + b"\xff\xdb" + bytes([0, 67]) + b"\x00" * 67 + b"\xff\xd9"
+    assert _exif_orientation(jpeg) == 6
+    assert _exif_orientation(b"\xff\xd8\xff\xd9") == 0
+    assert _exif_orientation(b"not-a-jpeg-at-all") == 0
+
+    image = np.arange(24, dtype=np.uint8).reshape(2, 3, 4)
+    assert (cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE) ==
+            _apply_orientation(image, 6)).all()
+    assert (cv2.flip(image, 1) == _apply_orientation(image, 2)).all()
+    assert (_apply_orientation(image, 1) == image).all()
+    assert (_apply_orientation(image, 0) == image).all()
+
+
 def test_render_clusters_buckets_and_frames(tmp_path) -> None:
     cfg = _seed(tmp_path)
     counts = run_render(

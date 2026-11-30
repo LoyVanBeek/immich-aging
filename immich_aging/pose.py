@@ -60,22 +60,38 @@ def _spread(landmarks) -> float:
     return (max(xs) - min(xs)) + (max(ys) - min(ys))
 
 
-def _measure(crop_bgr, landmarker) -> tuple[float, float] | None:
+def _face_center(landmarks) -> tuple[float, float]:
+    xs = [lm.x for lm in landmarks]
+    ys = [lm.y for lm in landmarks]
+    return sum(xs) / len(xs), sum(ys) / len(ys)
+
+
+def detect_face(crop_bgr, landmarker, target: tuple[float, float] | None = None):
+    """(landmarks, yaw, pitch) for the face nearest `target` (normalized crop
+    coords — the recorded bbox center), or the largest face when target is
+    None. None when nothing landmarkable/degenerate. Shared by pose + render:
+    picking by recorded-box center keeps neighboring faces out of frames."""
     rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
     result = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
     if not result.face_landmarks or not result.facial_transformation_matrixes:
         return None
-    idx = max(
-        range(len(result.face_landmarks)),
-        key=lambda i: _spread(result.face_landmarks[i]),
-    )
-    yaw, pitch = euler_from_matrix(result.facial_transformation_matrixes[idx])
+    faces = result.face_landmarks
+    if target is None:
+        index = max(range(len(faces)), key=lambda i: _spread(faces[i]))
+    else:
+        index = min(
+            range(len(faces)),
+            key=lambda i: math.hypot(_face_center(faces[i])[0] - target[0],
+                                     _face_center(faces[i])[1] - target[1]),
+        )
+    yaw, pitch = euler_from_matrix(result.facial_transformation_matrixes[index])
     if abs(yaw) > 90.0 or abs(pitch) > 90.0:  # degenerate matrix → not a face
         return None
-    return yaw, pitch
+    return faces[index], yaw, pitch
 
 
-def _crop_face(image, face) -> "cv2.typing.MatLike | None":
+def _crop_face(image, face):
+    """(crop, box): the recorded bbox with margin, in the image's coords."""
     scale = image.shape[1] / face["image_width"]
     cx1, cy1 = int(face["x1"] * scale), int(face["y1"] * scale)
     cx2, cy2 = int(face["x2"] * scale), int(face["y2"] * scale)
@@ -83,12 +99,23 @@ def _crop_face(image, face) -> "cv2.typing.MatLike | None":
     height, width = image.shape[:2]
     box = (max(0, cx1 - mx), max(0, cy1 - my), min(width, cx2 + mx), min(height, cy2 + my))
     crop = image[box[1]:box[3], box[0]:box[2]]
-    if crop.size == 0:
-        return None
     if crop.shape[1] < 256:
         factor = min(4.0, 256 / max(1, crop.shape[1]))
         crop = cv2.resize(crop, None, fx=factor, fy=factor, interpolation=cv2.INTER_CUBIC)
-    return crop
+    return crop, box
+
+
+def _target_norm(face, image, box) -> tuple[float, float] | None:
+    """The recorded bbox center, normalized within the crop — the selection
+    target that keeps alignment pinned to the subject's face."""
+    width, height = box[2] - box[0], box[3] - box[1]
+    if width <= 0 or height <= 0:
+        return None
+    sx = image.shape[1] / face["image_width"]
+    sy = image.shape[0] / face["image_height"]
+    fcx = (face["x1"] + face["x2"]) / 2 * sx
+    fcy = (face["y1"] + face["y2"]) / 2 * sy
+    return ((fcx - box[0]) / width, (fcy - box[1]) / height)
 
 
 def run_pose(
@@ -191,8 +218,10 @@ def run_pose(
                     if image is None:
                         counts["skipped_unreadable"] += 1
                         continue
-                    crop = _crop_face(image, face)
-                    angles = None if crop is None else _measure(crop, own)
+                    crop, box = _crop_face(image, face)
+                    target = _target_norm(face, image, box)
+                    found = detect_face(crop, own, target)
+                    angles = None if found is None else (found[1], found[2])
                     status = "ok" if angles is not None else "no_face"
                 batch.append(
                     (
