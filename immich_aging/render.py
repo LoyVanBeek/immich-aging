@@ -182,7 +182,8 @@ def _sweep_winners(
             key=lambda f: (math.hypot(f["yaw"] - target_yaw, f["pitch"] - pitch_target),
                            f["date"], f["id"]),
         )
-        winners.append((start, candidates, target_yaw))
+        if candidates:  # buckets with no qualifying face are skipped (WF-9)
+            winners.append((start, candidates, target_yaw))
     return winners
 
 
@@ -485,6 +486,8 @@ def run_render(
     manifest_rows: list[tuple] = []
     try:
         for bucket_start, candidates, target_yaw in winners:
+            if not candidates:  # defensive: sweep buckets are pre-filtered
+                continue
             frame, chosen_face = None, None
             for candidate in candidates:
                 built = _build_frame(candidate, client, own, cfg.frame_size)
