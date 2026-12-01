@@ -38,7 +38,7 @@ _permission_warned: set[str] = set()
 
 # -- selection ---------------------------------------------------------------
 
-def _clusters_for(cfg: Config, person_name: str):
+def _person_faces(cfg: Config, person_name: str):
     conn = db.connect(cfg.db_path)
     try:
         person = conn.execute(
@@ -56,7 +56,12 @@ def _clusters_for(cfg: Config, person_name: str):
         raise SystemExit(
             f"no ok pose rows for {person_name!r} — run `pose {person_name}` first"
         )
-    return person, _cluster(faces, cfg.max_spread_deg)
+    return person, faces
+
+
+def list_clusters(cfg: Config, person_name: str) -> None:
+    _, faces = _person_faces(cfg, person_name)
+    print_clusters(_cluster(faces, cfg.max_spread_deg))
 
 
 def _load_faces(conn, person_id: str, method: str, version: str, birth_date: str | None):
@@ -123,30 +128,61 @@ def print_clusters(clusters: list[dict]) -> None:
         )
 
 
-def _winners(cluster: dict, bucket_days: int) -> list[tuple[str, list[dict]]]:
-    """Per bucket: all members sorted by pose distance (then date) to the center.
-    Buckets are day-spans aligned from the cluster's earliest date."""
+def _winners(cluster: dict, bucket_days: int) -> list[tuple[str, list[dict], float]]:
+    """Per bucket: members sorted by pose distance (then date) to the cluster
+    center; the third element is the bucket's Pose-target yaw (constant = center)."""
+    buckets = _bucket_faces(cluster["faces"], bucket_days)
+    cy, cp = cluster["center"]
+    return [
+        (start,
+         sorted(members,
+                key=lambda f: (math.hypot(f["yaw"] - cy, f["pitch"] - cp), f["date"], f["id"])),
+         cy)
+        for start, members in buckets
+    ]
+
+
+def _bucket_faces(faces: list[dict], bucket_days: int) -> list[tuple[str, list[dict]]]:
+    """Day-span buckets aligned from the earliest date, chronological."""
     by_day = defaultdict(list)
-    for face in cluster["faces"]:
+    for face in faces:
         by_day[face["date"][:10]].append(face)
     days_sorted = sorted(by_day)
     step = max(1, bucket_days)
     base = date.fromisoformat(days_sorted[0]).toordinal()
-    bucket_start: dict[str, str] = {}
+    buckets = defaultdict(list)
     for day in days_sorted:
         ordinal = date.fromisoformat(day).toordinal()
-        bucket_start[day] = date.fromordinal(base + ((ordinal - base) // step) * step).isoformat()
-    buckets = defaultdict(list)
-    for face in cluster["faces"]:
-        buckets[bucket_start[face["date"][:10]]].append(face)
-    cy, cp = cluster["center"]
-    winners = []
-    for start in sorted(buckets):
-        candidates = sorted(
-            buckets[start],
-            key=lambda f: (math.hypot(f["yaw"] - cy, f["pitch"] - cp), f["date"], f["id"]),
+        buckets[date.fromordinal(base + ((ordinal - base) // step) * step).isoformat()].extend(
+            by_day[day]
         )
-        winners.append((start, candidates))
+    return [(start, buckets[start]) for start in sorted(buckets)]
+
+
+def _sweep_winners(
+    buckets: list[tuple[str, list[dict]]],
+    start_yaw: float,
+    end_yaw: float,
+    pitch_target: float,
+    max_spread_deg: float,
+) -> list[tuple[str, list[dict], float]]:
+    """Per bucket: the Pose target's yaw interpolates linearly from start_yaw
+    (oldest bucket) to end_yaw (newest); members beyond the Spread knob don't
+    qualify; buckets with no qualifying face are skipped by the caller."""
+    first = date.fromisoformat(buckets[0][0]).toordinal()
+    last = date.fromisoformat(buckets[-1][0]).toordinal()
+    span = max(1, last - first)
+    winners = []
+    for start, members in buckets:
+        t = (date.fromisoformat(start).toordinal() - first) / span
+        target_yaw = start_yaw + t * (end_yaw - start_yaw)
+        candidates = sorted(
+            (f for f in members
+             if math.hypot(f["yaw"] - target_yaw, f["pitch"] - pitch_target) <= max_spread_deg),
+            key=lambda f: (math.hypot(f["yaw"] - target_yaw, f["pitch"] - pitch_target),
+                           f["date"], f["id"]),
+        )
+        winners.append((start, candidates, target_yaw))
     return winners
 
 
@@ -338,7 +374,7 @@ def _write_manifest_html(
     """Self-contained contact sheet: frame thumbnails embedded as data URIs,
     each card links to the photo in Immich."""
     cards = []
-    for frame_no, asset_id, day, yaw, pitch in rows:
+    for frame_no, asset_id, day, yaw, pitch, target in rows:
         frame_path = frames_dir / f"{frame_no:04d}.jpg"
         b64 = base64.b64encode(frame_path.read_bytes()).decode("ascii")
         url = f"{base_url}/photos/{asset_id}"
@@ -346,7 +382,7 @@ def _write_manifest_html(
             f'<a class="card" href="{html.escape(url, quote=True)}" target="_blank" rel="noopener">'
             f'<img loading="lazy" src="data:image/jpeg;base64,{b64}" alt="frame {frame_no:04d}">'
             f'<div class="meta"><b>#{frame_no:04d}</b> · {html.escape(day)}<br>'
-            f"yaw {yaw:+.1f}° · pitch {pitch:+.1f}°<br>"
+            f"yaw {yaw:+.1f}° · pitch {pitch:+.1f}° · target {target:+.1f}°<br>"
             "open in Immich →</div></a>"
         )
     span = f"{rows[0][2]} → {rows[-1][2]}" if rows else ""
@@ -402,11 +438,6 @@ def _make_gif(frames_dir: Path, gif_path: Path, fps: float) -> bool:
 
 # -- entry points ------------------------------------------------------------
 
-def list_clusters(cfg: Config, person_name: str) -> None:
-    _, clusters = _clusters_for(cfg, person_name)
-    print_clusters(clusters)
-
-
 def run_render(
     cfg: Config,
     person_name: str,
@@ -416,19 +447,32 @@ def run_render(
     client: ImmichClient | None = None,
     landmarker=None,
 ) -> dict:
-    if cfg.track == "sweep":
-        raise SystemExit("sweep track comes with WF-9 — only 'constant' renders today")
-    person, clusters = _clusters_for(cfg, person_name)
+    person, faces = _person_faces(cfg, person_name)
     if list_only:
+        clusters = _cluster(faces, cfg.max_spread_deg)
         print_clusters(clusters)
         return {"clusters": len(clusters)}
-    index = cluster_override or 1
-    if not 1 <= index <= len(clusters):
-        raise SystemExit(
-            f"cluster #{index} out of range — {len(clusters)} clusters (see --list-clusters)"
+    if cfg.track == "sweep":
+        if cluster_override:
+            raise SystemExit("--cluster applies to constant mode only (sweep has no clusters)")
+        buckets = _bucket_faces(faces, cfg.bucket_days)
+        pitch_target = sum(f["pitch"] for f in faces) / len(faces)
+        winners = _sweep_winners(
+            buckets, cfg.sweep_start_yaw, cfg.sweep_end_yaw, pitch_target, cfg.max_spread_deg
         )
-    chosen = clusters[index - 1]
-    winners = _winners(chosen, cfg.bucket_days)
+        pool_size = len(faces)
+        chosen_desc = f"sweep {cfg.sweep_start_yaw:+.0f}°→{cfg.sweep_end_yaw:+.0f}°"
+    else:
+        clusters = _cluster(faces, cfg.max_spread_deg)
+        index = cluster_override or 1
+        if not 1 <= index <= len(clusters):
+            raise SystemExit(
+                f"cluster #{index} out of range — {len(clusters)} clusters (see --list-clusters)"
+            )
+        chosen = clusters[index - 1]
+        winners = _winners(chosen, cfg.bucket_days)
+        pool_size = len(chosen["faces"])
+        chosen_desc = f"cluster #{index}"
     person_display = person["name"] or person_name
     client = client or ImmichClient(cfg.base_url, cfg.api_key)
     own = landmarker if landmarker is not None else create_landmarker()
@@ -440,7 +484,7 @@ def run_render(
     used_assets: list[str] = []
     manifest_rows: list[tuple] = []
     try:
-        for bucket_start, candidates in winners:
+        for bucket_start, candidates, target_yaw in winners:
             frame, chosen_face = None, None
             for candidate in candidates:
                 built = _build_frame(candidate, client, own, cfg.frame_size)
@@ -460,7 +504,7 @@ def run_render(
                         [cv2.IMWRITE_JPEG_QUALITY, 92])
             manifest_rows.append((
                 written, chosen_face["asset_id"], chosen_face["date"][:10],
-                chosen_face["yaw"], chosen_face["pitch"],
+                chosen_face["yaw"], chosen_face["pitch"], round(target_yaw, 1),
             ))
             used_assets.append(chosen_face["asset_id"])
             if written % 10 == 0:
@@ -479,9 +523,9 @@ def run_render(
         manifest_path = out_dir / "manifest.csv"
         with manifest_path.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["frame", "asset_id", "date", "yaw", "pitch", "url"])
-            for frame_no, asset_id, day, yaw, pitch in manifest_rows:
-                writer.writerow([frame_no, asset_id, day, yaw, pitch,
+            writer.writerow(["frame", "asset_id", "date", "yaw", "pitch", "target_yaw", "url"])
+            for frame_no, asset_id, day, yaw, pitch, target in manifest_rows:
+                writer.writerow([frame_no, asset_id, day, yaw, pitch, target,
                                  f"{cfg.base_url}/photos/{asset_id}"])
         manifest_html = out_dir / "manifest.html"
         _write_manifest_html(
@@ -498,8 +542,9 @@ def run_render(
             _make_gif(frames_dir, out_dir / f"{person_display}.gif", cfg.fps)
     counts = {
         "person": person_display,
-        "cluster_index": index,
-        "faces_in_cluster": len(chosen["faces"]),
+        "track": cfg.track,
+        "chosen": chosen_desc,
+        "faces_in_pool": pool_size,
         "buckets": len(winners),
         "frames": written,
         "winners": used_assets,

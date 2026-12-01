@@ -1,11 +1,14 @@
-"""Render tests: the eye-levelling affine is pinned numerically, and a stubbed
-client+landmarker exercises cluster pick, bucketing, winner selection, frames.
+"""Render tests: the eye-levelling affine is pinned numerically, and stubbed
+client+landmarker runs exercise cluster pick, bucketing, winner selection,
+frames, the sweep track, and the manifest artifacts.
 
 The stub landmarker answers for any crop (478 landmarks, iris centroids placed
 at 0.30/0.70 x). The stub client serves a real 4000x3000 original so bbox
 coords (in original dims) line up with scale 1.0.
 """
 from __future__ import annotations
+
+import csv
 
 import cv2
 import numpy as np
@@ -147,8 +150,8 @@ def test_render_clusters_buckets_and_frames(tmp_path) -> None:
     )
     # one cluster with 3 months beats the yaw-40 cluster with 1; a1's two faces
     # (both yaw≈2) both join it
-    assert counts["cluster_index"] == 1
-    assert counts["faces_in_cluster"] == 4
+    assert counts["track"] == "constant"
+    assert counts["faces_in_pool"] == 4
     assert counts["frames"] == 3
     assert counts["winners"] == ["a1", "a2", "a3"]  # chronological buckets
 
@@ -160,7 +163,7 @@ def test_render_clusters_buckets_and_frames(tmp_path) -> None:
 
     manifest_path = next((tmp_path / "out" / "Alice").glob("*/manifest.csv"))
     lines = manifest_path.read_text(encoding="utf-8").strip().splitlines()
-    assert lines[0] == "frame,asset_id,date,yaw,pitch,url"
+    assert lines[0] == "frame,asset_id,date,yaw,pitch,target_yaw,url"
     assert len(lines) == 4
     assert "a1" in lines[1] and "photos/a1" in lines[1]   # deep link column
     assert "a3" in lines[3]
@@ -170,3 +173,61 @@ def test_render_clusters_buckets_and_frames(tmp_path) -> None:
     assert "photos/a1" in sheet and "photos/a3" in sheet
     assert sheet.count("data:image/jpeg;base64,") == 3    # embedded thumbnails
     assert "aging frames" in sheet
+
+
+def test_sweep_track_pans_targets(tmp_path) -> None:
+    cfg = Config(
+        db_path=str(tmp_path / "db.sqlite"),
+        previews_dir=str(tmp_path / "previews"),
+        output_dir=str(tmp_path / "out"),
+        pose_method=METHOD,
+        pose_method_version=VERSION,
+        track="sweep",
+        sweep_start_yaw=-30.0,
+        sweep_end_yaw=30.0,
+        bucket_days=30,
+        max_spread_deg=15.0,
+    )
+    conn = db.connect(cfg.db_path)
+    conn.execute(
+        "INSERT INTO persons (id, name, birth_date, updated_at) "
+        "VALUES ('p-alice', 'Alice', '2020-01-01', 'x')"
+    )
+    previews = tmp_path / "previews"
+    previews.mkdir(exist_ok=True)
+    spec = {  # asset: (local_date, yaw) — targets pan −30° → 0° → +30°
+        "a1": ("2020-01-05T10:00:00", -25.0),
+        "a2": ("2020-02-05T10:00:00", 2.0),
+        "a3": ("2020-03-05T10:00:00", 28.0),
+        "a4": ("2020-03-06T10:00:00", -10.0),  # never within 15° of a target
+    }
+    for asset_id, (date_str, yaw) in spec.items():
+        conn.execute(
+            """INSERT INTO assets (id, file_created_at, local_date_time, image_width,
+                                   image_height, preview_path, missing_at)
+               VALUES (?, ?, ?, 4000, 3000, ?, NULL)""",
+            (asset_id, date_str, date_str, str(previews / f"{asset_id}.jpg")),
+        )
+        cv2.imwrite(str(previews / f"{asset_id}.jpg"), np.full((600, 800, 3), 128, np.uint8))
+        conn.execute(
+            """INSERT INTO faces (id, asset_id, person_id, x1, y1, x2, y2, source_type)
+               VALUES (?, ?, 'p-alice', 1000, 1000, 1800, 1800, 'machine-learning')""",
+            (f"f-{asset_id}", asset_id),
+        )
+        conn.execute(
+            """INSERT INTO poses (face_id, method, method_version, status,
+                                  yaw, pitch, computed_at)
+               VALUES (?, ?, ?, 'ok', ?, 0.0, 'x')""",
+            (f"f-{asset_id}", METHOD, VERSION, yaw),
+        )
+    conn.commit()
+    conn.close()
+
+    counts = run_render(cfg, "Alice", client=_StubClient(), landmarker=_RenderLandmarker())
+    assert counts["track"] == "sweep"
+    assert counts["frames"] == 3
+    assert counts["winners"] == ["a1", "a2", "a3"]  # a4 never qualifies
+
+    manifest_path = next((tmp_path / "out" / "Alice").glob("*/manifest.csv"))
+    rows = list(csv.DictReader(manifest_path.open(encoding="utf-8")))
+    assert [r["target_yaw"] for r in rows] == ["-30.0", "0.0", "30.0"]  # the pan

@@ -149,8 +149,8 @@ def main(argv: list[str] | None = None) -> None:
             cfg, args.person, cluster_override=args.cluster, gif=args.gif
         )
         print(
-            f"Render complete: {counts['person']} — cluster #{counts['cluster_index']} "
-            f"({counts['faces_in_cluster']} faces), {counts['frames']} frames, "
+            f"Render complete: {counts['person']} — {counts['chosen']} "
+            f"({counts['faces_in_pool']} faces), {counts['frames']} frames, "
             f"video={counts['video'] or 'none'} | {counts['elapsed_s']}s"
         )
         if counts["manifest"]:

@@ -3,7 +3,7 @@ id: WF-9
 title: Render (sweep) — the left-to-right pan across the years
 labels: [wayfinder:task]
 status: open
-assignee:
+assignee: agent
 blocked-by: [WF-8]
 parent: ../map.md
 ---
