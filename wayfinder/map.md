@@ -2,7 +2,7 @@
 id: map
 title: immich-aging — from Immich photos to an aging animation
 labels: [wayfinder:map]
-status: open
+status: closed
 ---
 
 ## Destination
@@ -30,6 +30,10 @@ The `immich-aging` CLI exists in this repo and has produced a first real animati
 - [Scaffold + Scan — project skeleton and the expensive run](tickets/WF-6-scaffold-and-scan.md): done and proven on real data — Alice scanned (9,496 assets, 21,142 faces, ~4 GB previews, 2005→2026) and re-scanned clean (100.9s, all skips).
 - [Pose into the Database — FaceLandmarker → yaw/pitch rows](tickets/WF-7-pose-into-database.md): `pose` command live; Alice swept in 77.7s — 463 ok faces covering 73 months of 2020–2026, false positives recorded as `no_face`, 73% too_small at the (now configurable) 200px threshold; pre-birth tail flagged for Render's birthDate sanity rule.
 - [Render (constant) — clusters, Coverage, buckets, aligned frames](tickets/WF-8-render-constant.md): `render` live — **all four videos rendered weekly** (Alice 165 frames/2,343 poses · Bob 105/1,884 · Carol 63/635 · Loy 132/937), sharp originals, correct faces; post-closure fixes: bbox-basis root cause (ML runs downscaled — EXIF dims never a fallback), nearest-recorded-face selection, EXIF orientation on originals, `--refresh`/`--refresh-asset` for label corrections.
+- [First real animation — Scan + Render + human verdict](tickets/WF-10-first-animation.md): **owner verdict received — "These agree good!"** on all four weekly renders; Destination met.
+- [Render (sweep) — the left-to-right pan across the years](tickets/WF-9-sweep-mode.md): `--track sweep` live — per-bucket yaw targets pan start→end, empty buckets skipped; sweep renders delivered for all four (Alice 183 frames · Bob 122 · Carol 77 · Loy 110), `target_yaw` in every manifest.
+
+**Destination reached 2026-12-01** — every ticket closed; the tool is in daily use by its owner. New wishes (poses for other persons' analytics, distribution beyond `uv run`, GIF/morph polish) start a fresh effort.
 
 ## Not yet specified
 
