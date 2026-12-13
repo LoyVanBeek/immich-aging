@@ -29,6 +29,23 @@ uv run immich-aging render "Grandma" --track sweep --bucket-days 7   # left→ri
 
 Results land in `output/<Person>/<runstamp>/`: numbered `frames/`, `<Person>.mp4`, `manifest.csv`, and a self-contained `manifest.html` contact sheet — every card links to the photo in Immich, so mislabeled faces are one click away from a fix (`scan <person> --refresh-asset <id>` picks corrections up without a full re-scan).
 
+## Example output
+
+Rendered from **synthetic dummy faces** ([`scripts/make-example-faces.py`](scripts/make-example-faces.py) — no real photos):
+
+![Example aging animation — five aligned frames of a synthetic face](docs/assets/example/example.gif)
+
+`output/<Person>/<runstamp>/` looks like this — aligned square frames, an MP4, and a manifest with deep links back into Immich:
+
+```csv
+frame,asset_id,date,yaw,pitch,target_yaw,url
+1,00000000-0000-0000-0000-000000000001,2015-06-01,-3.2,1.8,0.0,https://your-immich.example/photos/00000000-0000-0000-0000-000000000001
+2,00000000-0000-0000-0000-000000000002,2022-03-14,2.6,-1.1,0.0,https://your-immich.example/photos/00000000-0000-0000-0000-000000000002
+3,00000000-0000-0000-0000-000000000003,2030-01-20,1.4,2.7,0.0,https://your-immich.example/photos/00000000-0000-0000-0000-000000000003
+4,00000000-0000-0000-0000-000000000004,2050-05-09,-1.7,0.9,0.0,https://your-immich.example/photos/00000000-0000-0000-0000-000000000004
+5,00000000-0000-0000-0000-000000000005,2080-11-02,0.8,-2.3,0.0,https://your-immich.example/photos/00000000-0000-0000-0000-000000000005
+```
+
 ## Knobs
 
 CLI flags override `config.toml` (see `config.example.toml`): `--bucket-days 7` (weekly), `--fps`, `--frame-size`, `--max-spread` (the pose Spread knob, degrees), `--track constant|sweep`, `--sweep-start-yaw`/`--sweep-end-yaw`, `--list-clusters`, `--cluster N`, `--gif`, `--refresh`.
